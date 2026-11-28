@@ -1,0 +1,27 @@
+{
+  "name": "dsh-headless-mcp",
+  "version": "0.1.0",
+  "description": "Headless DeepSeek Harness (DSH) executor MCP server. Delegate coding tasks from Codex, Claude Code, Cursor or any MCP agent to DeepSeek via DSH headless sessions. Planner-executor handoff, usage ledger, transcripts, no desktop required.",
+  "author": {
+    "name": "Stormlittleliu"
+  },
+  "homepage": "https://github.com/Stormlittleliu/dsh-headless-mcp",
+  "repository": "https://github.com/Stormlittleliu/dsh-headless-mcp",
+  "license": "MIT",
+  "keywords": [
+    "deepseek",
+    "deepseek-harness",
+    "dsh",
+    "mcp",
+    "mcp-server",
+    "headless",
+    "executor",
+    "codex",
+    "claude-code",
+    "cursor",
+    "agent-delegation",
+    "planner-executor",
+    "subagent",
+    "usage-ledger"
+  ]
+}

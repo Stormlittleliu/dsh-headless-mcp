@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "dsh-headless": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "dsh-headless-mcp"
+      ]
+    }
+  }
+}

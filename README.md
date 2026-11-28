@@ -87,6 +87,33 @@ Then restart Codex (MCP servers are read at process start) and ask it to
 More examples: [examples/](examples/). The `skills/plan-exec/SKILL.md` file contains
 a planner/executor skill for Codex and Claude-style skill systems.
 
+## One core, many plugin ecosystems
+
+The same MCP server ships a generated face for each plugin system, so an agent
+browsing Codex, Claude Code, Cursor, or the portable Agent Plugins format can find
+and install it without knowing the npm name.
+
+| Ecosystem | Install |
+|---|---|
+| Codex plugin | `codex plugin marketplace add Stormlittleliu/dsh-headless-mcp`<br>`codex plugin add dsh-headless-mcp@dsh-headless` |
+| Claude Code plugin | `claude plugin marketplace add Stormlittleliu/dsh-headless-mcp`<br>`claude plugin install dsh-headless-mcp@dsh-headless` |
+| Cursor | submit the repo at <https://cursor.com/marketplace/publish>, or load `integrations/cursor` locally |
+| Portable Agent Plugins | point a compatible client at `integrations/agent-plugins` |
+| Any MCP client | use the `mcpServers` config above |
+| DSH ecosystem | no plugin needed; use the `dsh-headless` CLI / MCP config |
+
+Marketplace catalogs live at the repository root (`.agents/plugins/`,
+`.claude-plugin/`, `.cursor-plugin/`). The faces are generated from one metadata
+source:
+
+```bash
+npm run integrations:build
+npm run integrations:check
+```
+
+See [integrations/README.md](integrations/README.md) for the layout and how to add
+another ecosystem.
+
 ## Tools
 
 | Tool | What it does |

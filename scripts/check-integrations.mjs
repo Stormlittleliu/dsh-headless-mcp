@@ -1,0 +1,103 @@
+#!/usr/bin/env node
+import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const pkg = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8"));
+const version = pkg.version;
+const kebab = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const portableName = /^[a-z0-9][a-z0-9.-]{0,62}[a-z0-9]$/;
+
+function json(relative) {
+  const file = path.join(root, relative);
+  assert.ok(existsSync(file), `missing ${relative}`);
+  return JSON.parse(readFileSync(file, "utf8"));
+}
+
+function checkPath(relative, base) {
+  assert.ok(!path.isAbsolute(relative), `${base}: absolute path ${relative}`);
+  assert.ok(!relative.split(/[\\/]/).includes(".."), `${base}: parent escape ${relative}`);
+  assert.ok(existsSync(path.join(root, relative)), `${base}: missing ${relative}`);
+}
+
+function checkMcp(relative, { portable = false, direct = false } = {}) {
+  const doc = json(relative);
+  if (portable) assert.match(doc.$schema, /agent-plugins\.org\/schemas\/1\.0\.0\/mcp\.schema\.json$/);
+  const servers = direct ? { "dsh-headless": doc["dsh-headless"] } : doc.mcpServers;
+  assert.ok(servers && typeof servers === "object", `${relative}: mcpServers missing`);
+  const entry = servers["dsh-headless"];
+  assert.ok(entry, `${relative}: dsh-headless server missing`);
+  assert.equal(entry.command, "npx", `${relative}: command should be npx`);
+  assert.deepEqual(entry.args, ["-y", "dsh-headless-mcp"], `${relative}: unexpected args`);
+  if (portable) assert.equal(entry.type, "stdio", `${relative}: portable transport should be stdio`);
+  return doc;
+}
+
+// Portable Agent Plugins
+const agentManifest = json("integrations/agent-plugins/plugin.json");
+assert.equal(agentManifest.$schema, "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json");
+assert.match(agentManifest.name, portableName, "agent-plugins: invalid name");
+assert.equal(agentManifest.version, version);
+checkMcp("integrations/agent-plugins/mcp.json", { portable: true });
+checkPath("integrations/agent-plugins/skills/plan-exec/SKILL.md", "agent-plugins");
+
+// Cursor
+const cursor = json("integrations/cursor/.cursor-plugin/plugin.json");
+assert.match(cursor.name, portableName, "cursor: invalid name");
+assert.equal(cursor.version, version);
+assert.equal(cursor.skills, "./skills/");
+assert.equal(cursor.mcpServers, "./mcp.json");
+checkPath("integrations/cursor/mcp.json", "cursor");
+checkPath("integrations/cursor/skills/plan-exec/SKILL.md", "cursor");
+checkMcp("integrations/cursor/mcp.json");
+
+// Claude Code
+const claude = json("integrations/claude/.claude-plugin/plugin.json");
+assert.match(claude.name, portableName, "claude: invalid name");
+assert.equal(claude.version, version);
+checkPath("integrations/claude/.mcp.json", "claude");
+checkPath("integrations/claude/skills/plan-exec/SKILL.md", "claude");
+checkMcp("integrations/claude/.mcp.json");
+
+// Codex
+const codex = json("integrations/codex/.codex-plugin/plugin.json");
+assert.match(codex.name, kebab, "codex: invalid kebab-case name");
+assert.equal(codex.version, version);
+assert.equal(codex.skills, "./skills/");
+assert.equal(codex.mcpServers, "./.mcp.json");
+assert.ok(codex.interface, "codex: interface missing");
+assert.ok(codex.interface.defaultPrompt.length <= 3, "codex: at most 3 default prompts");
+for (const prompt of codex.interface.defaultPrompt) {
+  assert.ok(prompt.length <= 128, "codex: default prompt too long");
+}
+checkPath("integrations/codex/.mcp.json", "codex");
+checkPath("integrations/codex/skills/plan-exec/SKILL.md", "codex");
+checkMcp("integrations/codex/.mcp.json", { direct: true });
+
+// Marketplaces
+const codexMarket = json(".agents/plugins/marketplace.json");
+assert.ok(codexMarket.name && Array.isArray(codexMarket.plugins));
+for (const plugin of codexMarket.plugins) {
+  assert.ok(plugin.name && plugin.source, "codex marketplace: incomplete entry");
+  if (plugin.source.source === "local") checkPath(plugin.source.path, "codex marketplace");
+}
+const claudeMarket = json(".claude-plugin/marketplace.json");
+assert.ok(claudeMarket.name && claudeMarket.owner && Array.isArray(claudeMarket.plugins));
+for (const plugin of claudeMarket.plugins) checkPath(plugin.source, "claude marketplace");
+const cursorMarket = json(".cursor-plugin/marketplace.json");
+assert.ok(cursorMarket.name && cursorMarket.owner && Array.isArray(cursorMarket.plugins));
+for (const plugin of cursorMarket.plugins) checkPath(plugin.source, "cursor marketplace");
+
+// npm package should ship the generated faces
+assert.ok(pkg.files.some((entry) => entry === "integrations/"), "package.json files must include integrations/");
+
+// Every face must carry the same skill content as the source skill.
+const sourceSkill = readFileSync(path.join(root, "skills/plan-exec/SKILL.md"), "utf8");
+for (const face of ["agent-plugins", "cursor", "claude", "codex"]) {
+  const copied = readFileSync(path.join(root, "integrations", face, "skills/plan-exec/SKILL.md"), "utf8");
+  assert.equal(copied, sourceSkill, `${face}: stale skill copy; run npm run integrations:build`);
+}
+
+console.log(`integrations ok: 4 plugin faces + 3 marketplaces @ ${version}`);

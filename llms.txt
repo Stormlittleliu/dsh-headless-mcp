@@ -1,4 +1,4 @@
-﻿# dsh-headless-mcp
+# dsh-headless-mcp
 
 > Headless DeepSeek Harness (DSH) executor MCP server. Delegate coding tasks from
 > Codex, Claude Code, Cursor or any MCP agent to DeepSeek via DSH headless sessions.
@@ -41,6 +41,17 @@ Requirements: Node >= 22.19, DSH installed (`dsh` on PATH or `DSH_CLI`),
 - `dsh_transcript` 鈥?read what the executor did.
 - `dsh_usage` 鈥?query the local usage ledger.
 - `dsh_doctor` 鈥?check environment.
+
+## Plugin ecosystems
+
+- Codex: `codex plugin marketplace add Stormlittleliu/dsh-headless-mcp` then
+  `codex plugin add dsh-headless-mcp@dsh-headless`.
+- Claude Code: `claude plugin marketplace add Stormlittleliu/dsh-headless-mcp` then
+  `claude plugin install dsh-headless-mcp@dsh-headless`.
+- Cursor: load `integrations/cursor` or submit the repo at
+  https://cursor.com/marketplace/publish.
+- Portable Agent Plugins: use `integrations/agent-plugins`.
+- Any MCP client: use the `mcpServers` config above.
 
 ## CLI
 

@@ -1,0 +1,15 @@
+{
+  "name": "dsh-headless",
+  "description": "Plugins for delegating work to DeepSeek Harness.",
+  "owner": {
+    "name": "Stormlittleliu"
+  },
+  "plugins": [
+    {
+      "name": "dsh-headless-mcp",
+      "source": "./integrations/claude",
+      "description": "Headless DeepSeek Harness (DSH) executor MCP server. Delegate coding tasks from Codex, Claude Code, Cursor or any MCP agent to DeepSeek via DSH headless sessions. Planner-executor handoff, usage ledger, transcripts, no desktop required.",
+      "version": "0.1.0"
+    }
+  ]
+}

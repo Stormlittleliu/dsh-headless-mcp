@@ -70,6 +70,30 @@ default_tools_approval_mode = "approve"
 更多配置见 [examples/](examples/)；规划/执行技能见
 [skills/plan-exec/SKILL.md](skills/plan-exec/SKILL.md)。
 
+## 一个内核，多个插件生态
+
+同一个 MCP server 会生成每个插件系统的“分身”，这样 agent 在 Codex、Claude Code、
+Cursor 或通用 Agent Plugins 格式里浏览时，不需要先知道 npm 包名也能找到并安装。
+
+| 生态 | 安装 |
+|---|---|
+| Codex 插件 | `codex plugin marketplace add Stormlittleliu/dsh-headless-mcp`<br>`codex plugin add dsh-headless-mcp@dsh-headless` |
+| Claude Code 插件 | `claude plugin marketplace add Stormlittleliu/dsh-headless-mcp`<br>`claude plugin install dsh-headless-mcp@dsh-headless` |
+| Cursor | 在 <https://cursor.com/marketplace/publish> 提交仓库，或本地加载 `integrations/cursor` |
+| 通用 Agent Plugins | 让兼容客户端指向 `integrations/agent-plugins` |
+| 任意 MCP 客户端 | 使用上面的 `mcpServers` 配置 |
+| DSH 生态 | 不需要插件；直接用 `dsh-headless` CLI / MCP 配置 |
+
+仓库根目录放 marketplace 清单（`.agents/plugins/`、`.claude-plugin/`、`.cursor-plugin/`）。
+这些分身由一份元数据生成：
+
+```bash
+npm run integrations:build
+npm run integrations:check
+```
+
+布局和新增生态的步骤见 [integrations/README.md](integrations/README.md)。
+
 ## 工具
 
 | 工具 | 作用 |

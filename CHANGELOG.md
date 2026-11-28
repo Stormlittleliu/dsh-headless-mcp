@@ -6,6 +6,8 @@ Initial open-source release.
 
 - MCP server over stdio with `dsh_execute`, `dsh_run_plan`, `dsh_scout`,
   `dsh_sessions`, `dsh_transcript`, `dsh_usage`, `dsh_doctor`.
+- One core, many plugin faces: generated Codex, Claude Code, Cursor, and portable
+  Agent Plugins manifests plus Codex/Claude/Cursor marketplace catalogs.
 - Headless DSH executor: spawns `dsh --profile headless --json`, supports session
   continuation, permissions, timeouts, cancellation, and per-run logs.
 - Planner/executor contract: plan schema, strict/adaptive executor prompts, scout

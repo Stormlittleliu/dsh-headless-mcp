@@ -34,7 +34,22 @@ git push -u origin main
 
 Create a GitHub release `v0.1.0` after the first push.
 
-## 2. Publish to npm
+## 2. Validate the plugin faces
+
+The repository ships generated faces for Codex, Claude Code, Cursor, and the
+portable Agent Plugins format. Regenerate and validate before publishing:
+
+```powershell
+npm run integrations:build
+npm run integrations:check
+claude plugin validate . --strict
+claude plugin validate .\integrations\claude --strict
+```
+
+`integrations:check` is also part of `npm test`. A stale skill copy or version
+mismatch fails the check.
+
+## 3. Publish to npm
 
 ```powershell
 npm login
@@ -55,7 +70,7 @@ npx -y --package=dsh-headless-mcp dsh-headless-mcp
 (It starts a stdio server and waits; Ctrl+C to exit. The CLI entry is
 `npx -y --package=dsh-headless-mcp dsh-headless usage summary`.)
 
-## 3. Discovery listings
+## 4. Discovery listings
 
 - MCP registry: follow the current publisher flow at
   <https://registry.modelcontextprotocol.io/>. Add a `server.json` for the npm
@@ -67,10 +82,19 @@ npx -y --package=dsh-headless-mcp dsh-headless-mcp
   label it as an installable DSH plugin.
 - DSH community/ecosystem lists: add a short entry with the one-liner and the
   "when to use / when not to use" distinction from README.
-- Codex plugin marketplace (optional): package the MCP config + `skills/plan-exec`
-  as a Codex plugin once the MCP package is stable.
+- Codex plugin marketplace: the repository already contains
+  `.agents/plugins/marketplace.json`; after push users can run
+  `codex plugin marketplace add Stormlittleliu/dsh-headless-mcp` and
+  `codex plugin add dsh-headless-mcp@dsh-headless`.
+- Claude Code plugin marketplace: `.claude-plugin/marketplace.json` is ready; after
+  push users can run `claude plugin marketplace add Stormlittleliu/dsh-headless-mcp`
+  and `claude plugin install dsh-headless-mcp@dsh-headless`.
+- Cursor: submit the repository at <https://cursor.com/marketplace/publish>;
+  `.cursor-plugin/marketplace.json` lists the plugin.
+- Portable Agent Plugins: `integrations/agent-plugins` is directly loadable by
+  compatible clients.
 
-## 4. Post-publish checks
+## 5. Post-publish checks
 
 ```powershell
 npm view dsh-headless-mcp description keywords repository
@@ -85,10 +109,11 @@ Test from a clean directory with a real MCP client:
 4. Call `dsh_execute` with a trivial read-only task.
 5. Call `dsh_usage summary` and confirm the ledger recorded the caller.
 
-## 5. Maintenance
+## 6. Maintenance
 
 - Keep `dsh-headless-mcp` compatible with the public `dsh` CLI; update the
   compatibility note when DSH changes.
 - Bump `CHANGELOG.md` and `package.json` together.
 - Keep the npm `latest` tag on a stable version.
 - Do not add a network listener without authentication and workspace allowlists.
+

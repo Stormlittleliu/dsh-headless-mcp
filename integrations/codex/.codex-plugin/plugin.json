@@ -1,0 +1,48 @@
+{
+  "name": "dsh-headless-mcp",
+  "version": "0.1.0",
+  "description": "Headless DeepSeek Harness (DSH) executor MCP server. Delegate coding tasks from Codex, Claude Code, Cursor or any MCP agent to DeepSeek via DSH headless sessions. Planner-executor handoff, usage ledger, transcripts, no desktop required.",
+  "author": {
+    "name": "Stormlittleliu"
+  },
+  "homepage": "https://github.com/Stormlittleliu/dsh-headless-mcp",
+  "repository": "https://github.com/Stormlittleliu/dsh-headless-mcp",
+  "license": "MIT",
+  "keywords": [
+    "deepseek",
+    "deepseek-harness",
+    "dsh",
+    "mcp",
+    "mcp-server",
+    "headless",
+    "executor",
+    "codex",
+    "claude-code",
+    "cursor",
+    "agent-delegation",
+    "planner-executor",
+    "subagent",
+    "usage-ledger"
+  ],
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "DSH Headless Executor",
+    "shortDescription": "Give any agent a DeepSeek executor over MCP.",
+    "longDescription": "Delegate coding tasks from Codex to DeepSeek Harness headless sessions. Includes planner/executor skills, structured plans, transcripts, and a local usage ledger. No DSH desktop or web host required.",
+    "developerName": "Stormlittleliu",
+    "category": "Development",
+    "capabilities": [
+      "Read",
+      "Write"
+    ],
+    "websiteURL": "https://github.com/Stormlittleliu/dsh-headless-mcp",
+    "privacyPolicyURL": "https://github.com/Stormlittleliu/dsh-headless-mcp/blob/main/PRIVACY.md",
+    "defaultPrompt": [
+      "Delegate this implementation to DeepSeek via dsh-headless-mcp.",
+      "Use the DSH headless executor for this task.",
+      "Run this plan with the DeepSeek executor."
+    ],
+    "brandColor": "#4B8BBE"
+  }
+}
