@@ -2,37 +2,38 @@
 
 ## 0.2.0 status (2026-11-29)
 
-Published to GitHub:
+Published:
 
-- `main` at `bde5bab`; tag `v0.2.0` points at the release code commit `3c4d226`;
-- repository: https://github.com/Stormlittleliu/dsh-headless-mcp
-- CI: all 7 jobs green (Windows/Linux/macOS x Node 22/24 + budget);
-- release notes: `docs/release-0.2.0.md` (create the GitHub Release from this file).
+- npm: **`dsh-headless-mcp@0.2.0`**, `latest`; https://www.npmjs.com/package/dsh-headless-mcp
+- GitHub: https://github.com/Stormlittleliu/dsh-headless-mcp; tag `v0.2.0`
+  (`3c4d226`); CI all 7 jobs green.
+- Release notes: `docs/release-0.2.0.md` (create the GitHub Release from this file).
+- Verified: 39 tests, contracts/CLI/runtime gates, budget pass, `npm view` reports
+  `0.2.0`, and `npx -y -p dsh-headless-mcp dsh-headless runtime status` works
+  outside the package directory.
 
-Ready and verified:
+First-publish note: npm briefly creates a `0.0.0-stage` placeholder
+("Temporary package placeholder for staged publishing"). It is not the release;
+`npm view dsh-headless-mcp@0.2.0 version --prefer-online` and `latest` are
+authoritative. The local script now waits and retries for this.
 
-- version `0.2.0`, 39 tests + contracts/CLI/runtime gates, budget pass;
-- plugin faces + marketplace catalogs regenerated and validated;
-- local package tarball `release/dsh-headless-mcp-0.2.0.tgz` (not committed);
-- `npm publish --dry-run` passes with no `bin` warnings.
+Security notice (2026-11-29): while troubleshooting, a token from the local
+`~/.npmrc` was printed once in the agent transcript. Treat it as compromised:
+open https://www.npmjs.com/settings/stormlittleliu/tokens, revoke that token,
+and rotate any `NPM_TOKEN` you no longer need. The published package is unaffected.
 
-Still blocked:
+### Future releases: npm 2FA fallback
 
-- `npm whoami` works (`stormlittleliu`), but `npm publish` returns `E403`:
-  npm requires 2FA or a granular token with **Bypass 2FA** enabled.
-
-### npm 2FA fallback (recommended)
-
-Create a token at
+If OTP is unavailable, create a token at
 https://www.npmjs.com/settings/stormlittleliu/tokens:
 
 - Generate New Token -> **Granular Access Token**
 - Permissions: **Read and write**
 - Packages: **All packages** (or `dsh-headless-mcp`)
 - Check **Bypass 2FA**
-- Expiration: 7 days is enough for this release
+- Expiration: 7 days is enough for one release
 
-Then either publish immediately:
+Then run:
 
 ```powershell
 cd E:\dsh\dsh-headless-mcp
@@ -40,27 +41,23 @@ $env:NPM_TOKEN = "npm_..."
 pwsh -File .\scripts\publish-with-token.ps1
 ```
 
-or persist it for the Lead and do not paste it into chat:
+The script uses a temporary npmrc, waits through the first-publish placeholder,
+and runs the post-publish smoke outside the package directory so npx resolves the
+registry package instead of the current checkout. Delete the token in the npm UI
+after publishing.
 
-```powershell
-setx NPM_TOKEN "npm_..."
-```
-
-The Lead can then run `pwsh -File .\scripts\publish-with-token.ps1`; the script
-writes the token to a temporary npmrc only, removes it in `finally`, and never
-prints it. Delete the token in the npm UI after publishing.
-
-If you prefer to publish manually:
+Manual equivalent:
 
 ```powershell
 cd E:\dsh\dsh-headless-mcp
 npm publish --access public
-npm view dsh-headless-mcp version
-npx -y --package=dsh-headless-mcp dsh-headless runtime status
+npm view dsh-headless-mcp@0.2.0 version --prefer-online
+cd $env:TEMP
+npx -y -p dsh-headless-mcp dsh-headless runtime status
 ```
 
-The full `scripts/release-0.2.0.ps1` is also safe to rerun; `main` and `v0.2.0`
-are already pushed, so those steps are no-ops.
+The full `scripts/release-0.2.0.ps1` is safe to rerun; `main` and `v0.2.0` are
+already pushed, so those steps are no-ops.
 
 ## 1. Create the GitHub repository
 

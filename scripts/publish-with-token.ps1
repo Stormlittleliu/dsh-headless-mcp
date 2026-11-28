@@ -28,7 +28,7 @@ param(
   [string]$Version = '0.2.0'
 )
 
-$ErrorActionPreference = 'Stop'
+$ErrorActionPreference = 'Continue'
 $repoRoot = Split-Path -Parent $PSScriptRoot
 Set-Location $repoRoot
 
@@ -62,12 +62,25 @@ try {
   npm --userconfig $tmpNpmrc publish --access public
   if ($LASTEXITCODE -ne 0) { throw 'npm publish failed (check 2FA bypass and token permissions)' }
 
-  Step 'verify registry'
-  npm view dsh-headless-mcp version
-  if ($LASTEXITCODE -ne 0) { throw 'npm view failed after publish' }
+  Step 'verify registry (first publish shows a 0.0.0-stage placeholder for 1-2 min)'
+  $verified = $false
+  for ($i = 0; $i -lt 24; $i++) {
+    Start-Sleep -Seconds 5
+    $seen = npm view "dsh-headless-mcp@$Version" version --prefer-online 2>$null
+    if ($LASTEXITCODE -eq 0 -and "$seen" -match [regex]::Escape($Version)) {
+      $verified = $true
+      break
+    }
+  }
+  if (-not $verified) { throw "npm view never reported dsh-headless-mcp@$Version" }
 
-  Step 'post-publish smoke'
-  npx -y --package=dsh-headless-mcp dsh-headless runtime status
+  Step 'post-publish smoke (run outside the package directory)'
+  Push-Location $env:TEMP
+  try {
+    npx -y --package="dsh-headless-mcp@$Version" dsh-headless runtime status
+  } finally {
+    Pop-Location
+  }
   Write-Host "[publish] done: dsh-headless-mcp@$Version" -ForegroundColor Green
 } finally {
   if (Test-Path $tmpNpmrc) { Remove-Item $tmpNpmrc -Force -ErrorAction SilentlyContinue }

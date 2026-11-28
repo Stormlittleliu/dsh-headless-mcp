@@ -80,5 +80,10 @@ if ($CreateGitHubRelease) {
 
 Step "verify"
 npm view dsh-headless-mcp version
-npx -y --package=dsh-headless-mcp dsh-headless runtime status
+Push-Location $env:TEMP
+try {
+  npx -y --package="dsh-headless-mcp@$Version" dsh-headless runtime status
+} finally {
+  Pop-Location
+}
 Write-Host "[release] done: $Version" -ForegroundColor Green
