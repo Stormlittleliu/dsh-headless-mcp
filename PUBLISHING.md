@@ -2,37 +2,36 @@
 
 ## 0.2.0 status (2026-11-29)
 
-Ready in the repository:
+Published to GitHub:
+
+- `main` pushed at `e57a401`;
+- tag `v0.2.0` pushed;
+- repository: https://github.com/Stormlittleliu/dsh-headless-mcp
+- release notes: `docs/release-0.2.0.md` (create the GitHub Release from this file).
+
+Ready and verified:
 
 - version `0.2.0`, 39 tests + contracts/CLI/runtime gates, budget pass;
 - plugin faces + marketplace catalogs regenerated and validated;
-- release notes: `docs/release-0.2.0.md`;
-- one-command release script: `scripts/release-0.2.0.ps1`.
+- local package tarball `release/dsh-headless-mcp-0.2.0.tgz` (not committed);
+- `npm publish --dry-run` passes with no `bin` warnings.
 
-Blocked by credentials on this machine:
+Still blocked:
 
-- npm is not logged in (`npm whoami` fails);
-- GitHub repository `Stormlittleliu/dsh-headless-mcp` does not exist yet and `gh`
-  is not installed.
+- npm is not logged in (`npm whoami` returns `ENEEDAUTH`); only the npm publish
+  remains.
 
-After running `npm login` and creating the GitHub repository, run:
+After running `npm login`, finish with:
 
 ```powershell
-pwsh -File .\scripts\release-0.2.0.ps1
+cd E:\dsh\dsh-headless-mcp
+npm publish --access public
+npm view dsh-headless-mcp version
+npx -y --package=dsh-headless-mcp dsh-headless runtime status
 ```
 
-The script verifies tests/budget/plugin validation, pushes `main`, tags and pushes
-`v0.2.0`, publishes to npm, and optionally creates a GitHub release with
-`-CreateGitHubRelease` (requires authenticated `gh`).
-
-Local staging done on this machine:
-
-- tag `v0.2.0` (not pushed);
-- package tarball `release/dsh-headless-mcp-0.2.0.tgz` (not committed);
-- `npm publish --dry-run` passes and no longer warns about `bin` paths.
-
-The code is ready; publishing needs your GitHub/npm credentials. Nothing here has
-been pushed or published yet.
+The full `scripts/release-0.2.0.ps1` is also safe to rerun; `main` and `v0.2.0`
+are already pushed, so those steps are no-ops.
 
 ## 1. Create the GitHub repository
 
