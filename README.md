@@ -14,6 +14,8 @@ No DSH desktop, no web host, no plugin install 鈥?just the `dsh` CLI and a Deep
 
 > Community project, not an official DeepSeek Harness product. It uses DSH's public
 > headless profile; the agent, tools, skills, and permissions are DSH's, not reimplemented here.
+> Runtime strategy (self-build / prebuilt / embedded fallback):
+> [RUNTIME-STRATEGY.md](RUNTIME-STRATEGY.md).
 
 ## Why this exists
 

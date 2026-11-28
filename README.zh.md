@@ -13,6 +13,7 @@
 
 > 社区项目，非 DeepSeek 官方产品。它使用 DSH 公开的 headless profile；
 > agent、工具、技能、权限都由 DSH 提供，这里不重复实现。
+> 运行时策略（自构建 / 预构建 / 内嵌回退）：[RUNTIME-STRATEGY.md](RUNTIME-STRATEGY.md)。
 
 ## 为什么需要它
 
