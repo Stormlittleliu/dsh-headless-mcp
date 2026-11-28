@@ -2,6 +2,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { VERSION, doctor, runHeadless, runPlan, scout } from "./core.mjs";
+import { bootstrapRuntime, runtimeStatus } from "./runtime.mjs";
 import { ledgerInfo, readLedger, recordAndAppend, summarize } from "./ledger.mjs";
 import {
   listSessions,
@@ -58,6 +59,7 @@ Usage:
                        [--permission <preset>] [--mode strict|adaptive] [--timeout-sec <n>] [--json]
   dsh-headless scout --task <text> | --task-file <file> [--cwd <dir>] [--out <CONTEXT.md>] [--json]
   dsh-headless sessions [--limit <n>]
+  dsh-headless runtime [status|bootstrap] [--json]
   dsh-headless transcript --session-id <id> | --run-dir <dir> [--out <file.md>] [--json]
   dsh-headless usage [summary|events] [--since-days <n>] [--client <name>] [--tool <name>] [--limit <n>] [--json]
   dsh-headless mcp
@@ -97,6 +99,32 @@ async function main() {
   if (command === "mcp") {
     await import("./mcp.mjs");
     return null;
+  }
+
+  if (command === "runtime") {
+    const action = rest[0] || "status";
+    if (action === "bootstrap") {
+      const result = await bootstrapRuntime({
+        timeoutSec: Number(flags["timeout-sec"] || 900),
+        env: flags["dsh-home"] ? { DSH_HOME: String(flags["dsh-home"]) } : {},
+      });
+      if (asJson) console.log(JSON.stringify(result, null, 2));
+      else console.log(`bootstrapped ${result.version} via ${result.plan.label}`);
+      return 0;
+    }
+    if (action !== "status") throw new Error(`Unknown runtime action: ${action}`);
+    const status = runtimeStatus({ explicit: flags["dsh-cli"] ? String(flags["dsh-cli"]) : undefined });
+    if (asJson) console.log(JSON.stringify(status, null, 2));
+    else {
+      console.log(`pinned DSH: ${status.npmPackage}@${status.pinnedDshVersion}`);
+      console.log(`backend: ${status.backend}`);
+      console.log(`node: ${status.node} (supports DSH: ${status.nodeSupportsDsh})`);
+      console.log(`bootstrap: ${status.bootstrapEnabled ? "enabled" : "disabled"}`);
+      console.log(`local dsh: ${status.localDsh || "(none)"}`);
+      console.log(`runtime dir: ${status.runtimeDir}`);
+      console.log(`prebuilt artifacts: ${status.prebuilt.length}`);
+    }
+    return status.backend === "unavailable" ? 1 : 0;
   }
 
   if (command === "doctor") {

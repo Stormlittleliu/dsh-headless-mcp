@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.0 — 2026-11-29
+
+- Automatic DSH runtime bootstrap: when no local `dsh` exists, the server invokes
+  the pinned `@deepseek-ai/dsh` npm package through `npm exec` (Node >= 24.9).
+  Users no longer need to install the DSH desktop app or CLI manually.
+- Backend resolution: local `dsh` (`DSH_CLI`) → npx bootstrap → clear error.
+- `dsh_runtime` MCP tool and `dsh-headless runtime status|bootstrap` CLI.
+- `runtimes/manifest.json` pins the tested DSH version; `runtime:check` validates it.
+- Conditional Node requirement documented: bridge >= 22.19; npx bootstrap needs
+  >= 24.9; local DSH can be used on older Node.
+
 ## 0.1.0 — 2026-11-29
 
 Initial open-source release.

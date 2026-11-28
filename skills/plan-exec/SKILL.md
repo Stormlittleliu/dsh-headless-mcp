@@ -19,12 +19,15 @@ Names may be prefixed with `mcp__dsh_headless__` depending on the client:
 - `dsh_sessions` — list persisted headless sessions.
 - `dsh_transcript` — read reasoning/tool calls/results after a run.
 - `dsh_usage` — see which agents used DSH and what it cost.
+- `dsh_runtime` — check the DSH backend; `bootstrap` fetches the pinned runtime.
 - `dsh_doctor` — diagnose environment failures.
 
 ## Procedure
 
 1. Obey the repository's `AGENTS.md` and the user's constraints.
-2. For a large or unfamiliar repository, call `dsh_scout` with the task and absolute
+2. If `dsh_execute`/`dsh_scout` reports a missing DSH CLI, call `dsh_runtime` with
+   `action: "bootstrap"` once, then retry.
+3. For a large or unfamiliar repository, call `dsh_scout` with the task and absolute
    `cwd`. Use the returned context pack instead of reading the whole repository.
 3. Inspect only what the plan needs. Stay read-only.
 4. Produce a plan object with `goal`, ordered `steps` (each with a concrete `action`

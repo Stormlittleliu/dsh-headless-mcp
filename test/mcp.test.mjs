@@ -45,6 +45,7 @@ test("MCP server lists tools, executes with mock DSH, writes the ledger, and rep
       "dsh_doctor",
       "dsh_execute",
       "dsh_run_plan",
+      "dsh_runtime",
       "dsh_scout",
       "dsh_sessions",
       "dsh_transcript",
@@ -53,6 +54,10 @@ test("MCP server lists tools, executes with mock DSH, writes the ledger, and rep
 
     const doctor = parse(await client.callTool({ name: "dsh_doctor", arguments: {} }));
     assert.equal(doctor.ok, true);
+
+    const runtime = parse(await client.callTool({ name: "dsh_runtime", arguments: { action: "status" } }));
+    assert.equal(runtime.backend, "local");
+    assert.equal(runtime.pinnedDshVersion, "0.2.2-rc.5");
 
     const executed = parse(
       await client.callTool({

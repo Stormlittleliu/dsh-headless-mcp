@@ -8,7 +8,7 @@ Use this server when:
 
 - A planner needs a DeepSeek executor and no DSH desktop/web host is running.
 - The environment is CI, a server, a container, or a remote sandbox.
-- You want a structured plan 鈫?execute 鈫?independent acceptance flow.
+- You want a structured plan -> execute -> independent acceptance flow.
 - You want to see which agents used DSH and what it cost (local ledger).
 
 Do not use this server when you need the DSH UI to show a live session; use
@@ -29,18 +29,21 @@ No install needed for MCP clients:
 }
 ```
 
-Requirements: Node >= 22.19, DSH installed (`dsh` on PATH or `DSH_CLI`),
-`DEEPSEEK_API_KEY` or DSH credentials.
+Requirements: Node >= 22.19 for the bridge; the automatic npm DSH bootstrap needs
+Node >= 24.9. No manual DSH install is required: a local `dsh` is used when present,
+otherwise the pinned `@deepseek-ai/dsh` runtime is fetched once through npm.
+`DEEPSEEK_API_KEY` or DSH credentials are still required.
 
 ## Tools
 
-- `dsh_execute` 鈥?run one task; optional `session_id`.
-- `dsh_run_plan` 鈥?validate/execute a plan, optionally run its acceptance command.
-- `dsh_scout` 鈥?read-only reconnaissance; returns a bounded `CONTEXT.md`.
-- `dsh_sessions` 鈥?list persisted headless sessions.
-- `dsh_transcript` 鈥?read what the executor did.
-- `dsh_usage` 鈥?query the local usage ledger.
-- `dsh_doctor` 鈥?check environment.
+- `dsh_execute` - run one task; optional `session_id`.
+- `dsh_run_plan` - validate/execute a plan, optionally run its acceptance command.
+- `dsh_scout` - read-only reconnaissance; returns a bounded `CONTEXT.md`.
+- `dsh_sessions` - list persisted headless sessions.
+- `dsh_transcript` - read what the executor did.
+- `dsh_usage` - query the local usage ledger.
+- `dsh_runtime` - report the backend or bootstrap the pinned DSH runtime.
+- `dsh_doctor` - check environment.
 
 ## Plugin ecosystems
 
@@ -56,8 +59,9 @@ Requirements: Node >= 22.19, DSH installed (`dsh` on PATH or `DSH_CLI`),
 ## CLI
 
 ```bash
-npx -y dsh-headless-mcp execute --task "fix the failing test" --cwd . --permission workspace-write
-npx -y dsh-headless-mcp run-plan --plan-file plan.json --cwd . --verify "npm test"
+npx -y --package=dsh-headless-mcp dsh-headless runtime status
+npx -y --package=dsh-headless-mcp dsh-headless execute --task "fix the failing test" --cwd . --permission workspace-write
+npx -y --package=dsh-headless-mcp dsh-headless run-plan --plan-file plan.json --cwd . --verify "npm test"
 npx -y --package=dsh-headless-mcp dsh-headless usage summary
 ```
 
@@ -66,4 +70,3 @@ npx -y --package=dsh-headless-mcp dsh-headless usage summary
 - Repository: https://github.com/Stormlittleliu/dsh-headless-mcp
 - npm: https://www.npmjs.com/package/dsh-headless-mcp
 - License: MIT. Community project, not an official DeepSeek product.
-

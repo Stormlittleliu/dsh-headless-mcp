@@ -1,0 +1,9 @@
+{
+  "schema": "dsh-headless-mcp/runtime-manifest/v1",
+  "dshVersion": "0.2.2-rc.5",
+  "npmPackage": "@deepseek-ai/dsh",
+  "engines": {
+    "node": ">=24.9.0"
+  },
+  "prebuilt": []
+}

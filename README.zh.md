@@ -5,7 +5,9 @@
 [English](README.md) | 中文
 
 一个很小的 MCP server：把编码任务交给 **DeepSeek Harness（DSH）** 的 headless 会话执行。
-不需要 DSH 桌面端、不需要 web host、不需要安装 DSH 插件——只要 `dsh` CLI 和 DeepSeek API Key。
+不需要 DSH 桌面端、不需要 web host、不需要安装 DSH 插件——只要 Node 和 DeepSeek API Key。
+DSH 运行时自动解析：有本地 `dsh` 就用本地，否则通过 `npm exec` 拉取钉住版本的
+`@deepseek-ai/dsh`。
 
 [![CI](https://github.com/Stormlittleliu/dsh-headless-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/Stormlittleliu/dsh-headless-mcp/actions/workflows/ci.yml)
 [![npm](https://img.shields.io/npm/v/dsh-headless-mcp.svg)](https://www.npmjs.com/package/dsh-headless-mcp)
@@ -105,6 +107,7 @@ npm run integrations:check
 | `dsh_sessions` | 列出持久化的 headless 会话 |
 | `dsh_transcript` | 把会话/运行渲染成可读 markdown |
 | `dsh_usage` | 查询本地 usage ledger（按 agent/tool/day） |
+| `dsh_runtime` | 查看 DSH 后端或 bootstrap 钉住版本的运行时 |
 | `dsh_doctor` | 检查 dsh、凭据、权限、代理、ledger |
 
 ## Plan → execute → verify
@@ -168,9 +171,13 @@ npx -y --package=dsh-headless-mcp dsh-headless usage events --limit 20
 
 ## 要求
 
-- Node.js **>= 22.19**。
-- 已安装 DeepSeek Harness，`dsh` 在 PATH 或设置 `DSH_CLI`。
+- Node.js **>= 22.19** 运行 bridge；自动 npm bootstrap 需要 **>= 24.9**
+  （`@deepseek-ai/dsh` 的 engines）。Node 较旧时请用 `DSH_CLI` 指向本地 DSH。
+- 不需要手动安装 DSH：优先用本地 `dsh`，否则首次调用通过 `npm exec` 拉取钉住版本。
 - `DEEPSEEK_API_KEY`，或 `~/.dsh/.credentials.yaml` 的 `refs.DEEPSEEK_API_KEY`。
+
+解析顺序：`--dsh-cli` / `DSH_CLI` → 常见安装路径 → PATH 上的 `dsh` → 固定版本的
+npm bootstrap。
 
 ## 配置
 
@@ -184,6 +191,9 @@ npx -y --package=dsh-headless-mcp dsh-headless usage events --limit 20
 | `DSH_HEADLESS_LEDGER` | `$DSH_HEADLESS_HOME/ledger.jsonl` | usage ledger |
 | `DSH_HEADLESS_LOG_TASKS` | 未设置 | `1` 存脱敏任务预览 |
 | `DSH_HEADLESS_CLIENT` | 自动 | MCP 外的调用者名称 |
+| `DSH_HEADLESS_BOOTSTRAP` | 启用 | `0` 关闭 npm 运行时 bootstrap |
+| `DSH_HEADLESS_FORCE_NPX` | 未设置 | `1` 忽略本地 dsh，强制走 npm |
+| `DSH_HEADLESS_RUNTIME_DIR` | `~/.dsh-headless/runtime` | 预构建运行时缓存 |
 
 代理变量（`HTTP_PROXY`、`HTTPS_PROXY`、`NO_PROXY`）传到子进程时，DSH 会遵循。
 MCP 客户端常会清洗子进程环境；需要时在 server 配置里显式传。

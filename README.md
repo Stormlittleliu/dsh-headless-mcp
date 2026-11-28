@@ -5,7 +5,9 @@
 English | [中文](README.zh.md)
 
 A small MCP server that delegates coding tasks to **DeepSeek Harness (DSH)** headless sessions.
-No DSH desktop, no web host, no plugin install 鈥?just the `dsh` CLI and a DeepSeek API key.
+No DSH desktop, no web host, no plugin install - just Node and a DeepSeek API key.
+The DSH runtime is resolved automatically: a local `dsh` CLI if present, otherwise
+the pinned `@deepseek-ai/dsh` npm package through `npm exec`.
 
 [![CI](https://github.com/Stormlittleliu/dsh-headless-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/Stormlittleliu/dsh-headless-mcp/actions/workflows/ci.yml)
 [![npm](https://img.shields.io/npm/v/dsh-headless-mcp.svg)](https://www.npmjs.com/package/dsh-headless-mcp)
@@ -15,7 +17,8 @@ No DSH desktop, no web host, no plugin install 鈥?just the `dsh` CLI and a Deep
 > Community project, not an official DeepSeek Harness product. It uses DSH's public
 > headless profile; the agent, tools, skills, and permissions are DSH's, not reimplemented here.
 > Runtime strategy (self-build / prebuilt / embedded fallback):
-> [RUNTIME-STRATEGY.md](RUNTIME-STRATEGY.md).
+> [RUNTIME-STRATEGY.md](RUNTIME-STRATEGY.md). Staged execution plan:
+> [EXECUTION-PLAN.md](EXECUTION-PLAN.md).
 
 ## Why this exists
 
@@ -30,12 +33,12 @@ That is the right tool when a human is watching.
 executor in CI, on a server, in a container, or in any environment where no DSH
 desktop/web host is running.
 
-- **Headless** 鈥?spawns `dsh --profile headless` per call, persisted session optional.
-- **Small** 鈥?one npm package, two runtime dependencies, no build step.
-- **Planner/executor contract** 鈥?plan JSON schema, scout context pack, independent acceptance.
-- **Observable** 鈥?local usage ledger records which agents use DSH, how, and what it cost.
-- **Auditable** 鈥?transcripts of reasoning, tool calls, and results are readable.
-- **Proxy-aware** 鈥?DSH's own proxy policy applies when proxy variables reach it.
+- **Headless** - spawns `dsh --profile headless` per call, persisted session optional.
+- **Small** - one npm package, two runtime dependencies, no build step.
+- **Planner/executor contract** - plan JSON schema, scout context pack, independent acceptance.
+- **Observable** - local usage ledger records which agents use DSH, how, and what it cost.
+- **Auditable** - transcripts of reasoning, tool calls, and results are readable.
+- **Proxy-aware** - DSH's own proxy policy applies when proxy variables reach it.
 
 ## Quick start
 
@@ -44,6 +47,10 @@ npx -y dsh-headless-mcp
 ```
 
 That starts the MCP server on stdio. Point any MCP client at it:
+
+The first executor call may download the pinned DSH runtime once (npm cache); later
+calls reuse it. Run `npx -y --package=dsh-headless-mcp dsh-headless runtime status`
+to see which backend is selected.
 
 ### Codex
 
@@ -126,12 +133,13 @@ another ecosystem.
 | `dsh_sessions` | List persisted headless DSH sessions. |
 | `dsh_transcript` | Render a session or run directory as readable markdown. |
 | `dsh_usage` | Query the local usage ledger (by agent, tool, day). |
+| `dsh_runtime` | Report the DSH backend or bootstrap the pinned runtime. |
 | `dsh_doctor` | Check `dsh`, credentials, permissions, proxy, ledger. |
 
 Tool descriptions include the phrases a planner searches for: *delegate implementation
 to DeepSeek*, *planner needs an executor*, *headless DSH*.
 
-## Plan 鈫?execute 鈫?verify
+## Plan -> execute -> verify
 
 `dsh_run_plan` takes the same JSON shape a planner produces:
 
@@ -195,11 +203,15 @@ an open JSON Schema so other DSH tools can emit compatible events.
 
 ## Requirements
 
-- Node.js **>= 22.19** (DSH requirement).
-- DeepSeek Harness installed, with the `dsh` CLI on `PATH` or `DSH_CLI` set.
+- Node.js **>= 22.19** for the bridge. The automatic npm bootstrap needs
+  **>= 24.9** because that is the engine range of `@deepseek-ai/dsh`; with an older
+  Node, point `DSH_CLI` at a locally installed DSH instead.
+- No manual DSH install is required: local `dsh` is used when present, otherwise the
+  pinned npm runtime is fetched on first use. Set `DSH_CLI` to override.
 - `DEEPSEEK_API_KEY`, or `refs.DEEPSEEK_API_KEY` in `~/.dsh/.credentials.yaml`.
 
-The server resolves `dsh` in this order: `--dsh-cli` / `DSH_CLI` 鈫?common install paths 鈫?`dsh` on `PATH`.
+The server resolves the backend in this order: `--dsh-cli` / `DSH_CLI` -> common
+install paths -> `dsh` on `PATH` -> pinned npm bootstrap.
 
 ## Configuration
 
@@ -213,6 +225,9 @@ The server resolves `dsh` in this order: `--dsh-cli` / `DSH_CLI` 鈫?common inst
 | `DSH_HEADLESS_LEDGER` | `$DSH_HEADLESS_HOME/ledger.jsonl` | Usage ledger |
 | `DSH_HEADLESS_LOG_TASKS` | unset | `1` stores redacted task previews |
 | `DSH_HEADLESS_CLIENT` | auto | Fallback caller name outside MCP |
+| `DSH_HEADLESS_BOOTSTRAP` | enabled | `0` disables the npm runtime bootstrap |
+| `DSH_HEADLESS_FORCE_NPX` | unset | `1` ignores local `dsh` and forces the npm backend |
+| `DSH_HEADLESS_RUNTIME_DIR` | `~/.dsh-headless/runtime` | Cache for prebuilt runtimes |
 
 Proxy variables (`HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`) are honored by DSH when
 they reach the child process. MCP clients often sanitize child environments; set

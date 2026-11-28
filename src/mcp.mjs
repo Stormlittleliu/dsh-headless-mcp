@@ -3,6 +3,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { z } from "zod";
 import path from "node:path";
 import { VERSION, doctor, runHeadless, runPlan, scout } from "./core.mjs";
+import { bootstrapRuntime, runtimeStatus } from "./runtime.mjs";
 import { ledgerInfo, readLedger, recordAndAppend, summarize } from "./ledger.mjs";
 import {
   listSessions,
@@ -21,7 +22,8 @@ const server = new McpServer(
       "Use this server when a planner or agent needs a DeepSeek executor without a DSH desktop/web host. " +
       "Call dsh_execute to delegate one self-contained coding task, dsh_run_plan to execute a structured plan and its acceptance command, " +
       "and dsh_scout to gather a bounded repository context pack before planning. " +
-      "dsh_sessions and dsh_transcript inspect what the executor did; dsh_usage reports how different agents have used DSH.",
+      "dsh_sessions and dsh_transcript inspect what the executor did; dsh_usage reports how different agents have used DSH. " +
+      "If no local dsh CLI exists, dsh_runtime bootstrap can fetch the pinned DSH runtime through npm.",
   },
 );
 
@@ -306,6 +308,30 @@ server.registerTool(
         });
       }
       return asText(summarize({ sinceDays: since_days ?? 30, client, tool }));
+    } catch (error) {
+      return asError(error);
+    }
+  },
+);
+
+server.registerTool(
+  "dsh_runtime",
+  {
+    title: "Inspect or bootstrap the DSH runtime",
+    description:
+      "Report the selected DSH backend (local CLI, npx bootstrap, or unavailable) and the pinned DSH version. action=bootstrap downloads the pinned @deepseek-ai/dsh runtime through npm when no local dsh is installed. Use it when dsh_execute reports a missing DSH CLI.",
+    inputSchema: {
+      action: z.enum(["status", "bootstrap"]).optional().describe("status reports the backend; bootstrap fetches the pinned DSH npm runtime. Defaults to status."),
+      timeout_sec: z.number().int().min(60).max(3600).optional().describe("Bootstrap timeout in seconds. Defaults to 900."),
+    },
+  },
+  async ({ action, timeout_sec }) => {
+    try {
+      if (action === "bootstrap") {
+        const result = await bootstrapRuntime({ timeoutSec: timeout_sec ?? 900 });
+        return asText({ ok: true, version: result.version, plan: result.plan });
+      }
+      return asText(runtimeStatus());
     } catch (error) {
       return asError(error);
     }

@@ -1,4 +1,4 @@
-# Publishing checklist
+﻿# Publishing checklist
 
 The code is ready; publishing needs your GitHub/npm credentials. Nothing here has
 been pushed or published yet.
@@ -32,7 +32,7 @@ git remote add origin https://github.com/Stormlittleliu/dsh-headless-mcp.git
 git push -u origin main
 ```
 
-Create a GitHub release `v0.1.0` after the first push.
+Create a GitHub release `v0.2.0` after the first push.
 
 ## 2. Validate the plugin faces
 
@@ -116,4 +116,5 @@ Test from a clean directory with a real MCP client:
 - Bump `CHANGELOG.md` and `package.json` together.
 - Keep the npm `latest` tag on a stable version.
 - Do not add a network listener without authentication and workspace allowlists.
+
 

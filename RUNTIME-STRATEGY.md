@@ -4,6 +4,9 @@ Context: `dsh-headless-mcp` is a small MCP bridge. The actual agent runtime is
 DeepSeek Harness (DSH). Users currently need a `dsh` CLI. This document compares
 three ways to provide that runtime and recommends a layered design.
 
+Status: 0.2.0 implements the npx bootstrap path below; ① and ② are the next
+milestones; ③ is deliberately deferred.
+
 ## Options
 
 ### ① Self-build from the pinned DSH version

@@ -2,8 +2,9 @@ import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { resolveDshBackend, runtimeStatus } from "./runtime.mjs";
 
-export const VERSION = "0.1.0";
+export const VERSION = "0.2.0";
 
 const PROMPT_DIR = new URL("./prompts/", import.meta.url);
 const SCHEMA_PATH = new URL("./schemas/plan.schema.json", import.meta.url);
@@ -26,41 +27,6 @@ export function headlessHome() {
 
 export function defaultRunsDir() {
   return process.env.DSH_HEADLESS_RUNS || path.join(headlessHome(), "runs");
-}
-
-function firstExisting(candidates) {
-  for (const candidate of candidates) {
-    if (candidate && existsSync(candidate)) return candidate;
-  }
-  return null;
-}
-
-export function resolveDshCli(explicit) {
-  if (explicit) {
-    if (!existsSync(explicit)) throw new Error(`DSH CLI not found: ${explicit}`);
-    return explicit;
-  }
-  if (process.env.DSH_CLI) {
-    if (!existsSync(process.env.DSH_CLI)) {
-      throw new Error(`DSH_CLI points to a missing file: ${process.env.DSH_CLI}`);
-    }
-    return process.env.DSH_CLI;
-  }
-  const candidates = [
-    "E:\\dsh\\resources\\runtime\\cli\\bin\\dsh.cmd",
-    path.join(process.env.LOCALAPPDATA || "", "Programs", "DeepSeek Harness", "resources", "runtime", "cli", "bin", "dsh.cmd"),
-    "/usr/local/bin/dsh",
-    "/opt/deepseek-harness/resources/runtime/cli/bin/dsh",
-  ];
-  const found = firstExisting(candidates);
-  if (found) return found;
-  const which = process.platform === "win32" ? "where" : "which";
-  const probe = spawnSync(which, ["dsh"], { encoding: "utf8" });
-  const line = (probe.stdout || "").split(/\r?\n/).map((s) => s.trim()).filter(Boolean)[0];
-  if (line) return line;
-  throw new Error(
-    "Cannot locate the dsh CLI. Pass --dsh-cli, set DSH_CLI, or install DeepSeek Harness in a known location.",
-  );
 }
 
 export function readDeepSeekKey() {
@@ -125,11 +91,11 @@ export async function runHeadless(options) {
   if (!task || !task.trim()) throw new Error("A non-empty task is required.");
   if (!existsSync(cwd)) throw new Error(`Working directory not found: ${cwd}`);
 
-  const dsh = resolveDshCli(dshCli);
+  const backend = resolveDshBackend({ explicit: dshCli });
   const runDir = makeRunDir(runsDir);
   writeFileSync(path.join(runDir, "prompt.txt"), task, "utf8");
 
-  const args = ["--profile", "headless", "--json", "--permission-mode", permission];
+  const args = [...backend.prefixArgs, "--profile", "headless", "--json", "--permission-mode", permission];
   if (sessionId) args.push("--session-id", sessionId);
   args.push("-");
 
@@ -143,7 +109,8 @@ export async function runHeadless(options) {
   let child;
   if (process.platform === "win32") {
     const quoted = args.map((a) => (/[\s"]/.test(a) ? `"${a.replace(/"/g, '\\"')}"` : a)).join(" ");
-    const commandLine = `""${dsh}" ${quoted}"`;
+    const isPath = /[\\/]/.test(backend.command) || /^[A-Za-z]:/.test(backend.command);
+    const commandLine = isPath ? `""${backend.command}" ${quoted}"` : `${backend.command} ${quoted}`;
     child = spawn(process.env.ComSpec, ["/d", "/s", "/c", commandLine], {
       cwd,
       env: childEnv,
@@ -151,7 +118,7 @@ export async function runHeadless(options) {
       stdio: ["pipe", "pipe", "pipe"],
     });
   } else {
-    child = spawn(dsh, args, { cwd, env: childEnv, stdio: ["pipe", "pipe", "pipe"] });
+    child = spawn(backend.command, args, { cwd, env: childEnv, stdio: ["pipe", "pipe", "pipe"] });
   }
 
   const started = Date.now();
@@ -231,6 +198,7 @@ export async function runHeadless(options) {
     workdir: cwd,
     permission,
     label,
+    backend: backend.kind,
     runId: path.basename(runDir),
     runDir,
     logs: {
@@ -364,11 +332,23 @@ function proxySnapshot() {
 
 export function doctor(options = {}) {
   const report = { version: VERSION, platform: process.platform, node: process.version, ok: true, checks: {} };
-  try {
-    report.checks.dshCli = { ok: true, value: resolveDshCli(options.dshCli) };
-  } catch (error) {
+  const status = runtimeStatus({ explicit: options.dshCli });
+  report.checks.backend = {
+    ok: status.backend !== "unavailable",
+    value: {
+      backend: status.backend,
+      pinnedDshVersion: status.pinnedDshVersion,
+      nodeSupportsDsh: status.nodeSupportsDsh,
+      bootstrapEnabled: status.bootstrapEnabled,
+    },
+  };
+  if (status.localDsh) {
+    report.checks.dshCli = { ok: true, value: status.localDsh };
+  } else if (status.backend === "npx-bootstrap") {
+    report.checks.dshCli = { ok: true, value: `npx ${status.npmPackage}@${status.pinnedDshVersion}` };
+  } else {
     report.ok = false;
-    report.checks.dshCli = { ok: false, error: error.message };
+    report.checks.dshCli = { ok: false, error: status.localError || "no local dsh and bootstrap unavailable" };
   }
   try {
     readDeepSeekKey();
