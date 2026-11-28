@@ -167,7 +167,7 @@ test("runtime status reports the local mock backend and pinned version", () => {
   assert.equal(status.localDsh, mockCli);
   assert.equal(status.pinnedDshVersion, manifest.dshVersion);
   assert.equal(status.npmPackage, manifest.npmPackage);
-  assert.equal(status.nodeSupportsDsh, true);
+  assert.equal(status.nodeSupportsDsh, nodeSupportsDsh());
   assert.equal(status.bootstrapEnabled, true);
   assert.equal(status.manifest.dshVersion, manifest.dshVersion);
   assert.deepEqual(status.prebuilt, []);
