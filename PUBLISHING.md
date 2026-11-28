@@ -4,9 +4,9 @@
 
 Published to GitHub:
 
-- `main` at `3c4d226`; tag `v0.2.0` points at the same code commit;
+- `main` at `bde5bab`; tag `v0.2.0` points at the release code commit `3c4d226`;
 - repository: https://github.com/Stormlittleliu/dsh-headless-mcp
-- CI run 3: all 7 jobs green (Windows/Linux/macOS x Node 22/24 + budget);
+- CI: all 7 jobs green (Windows/Linux/macOS x Node 22/24 + budget);
 - release notes: `docs/release-0.2.0.md` (create the GitHub Release from this file).
 
 Ready and verified:
@@ -18,10 +18,39 @@ Ready and verified:
 
 Still blocked:
 
-- npm is not logged in (`npm whoami` returns `ENEEDAUTH`); only the npm publish
-  remains.
+- `npm whoami` works (`stormlittleliu`), but `npm publish` returns `E403`:
+  npm requires 2FA or a granular token with **Bypass 2FA** enabled.
 
-After running `npm login`, finish with:
+### npm 2FA fallback (recommended)
+
+Create a token at
+https://www.npmjs.com/settings/stormlittleliu/tokens:
+
+- Generate New Token -> **Granular Access Token**
+- Permissions: **Read and write**
+- Packages: **All packages** (or `dsh-headless-mcp`)
+- Check **Bypass 2FA**
+- Expiration: 7 days is enough for this release
+
+Then either publish immediately:
+
+```powershell
+cd E:\dsh\dsh-headless-mcp
+$env:NPM_TOKEN = "npm_..."
+pwsh -File .\scripts\publish-with-token.ps1
+```
+
+or persist it for the Lead and do not paste it into chat:
+
+```powershell
+setx NPM_TOKEN "npm_..."
+```
+
+The Lead can then run `pwsh -File .\scripts\publish-with-token.ps1`; the script
+writes the token to a temporary npmrc only, removes it in `finally`, and never
+prints it. Delete the token in the npm UI after publishing.
+
+If you prefer to publish manually:
 
 ```powershell
 cd E:\dsh\dsh-headless-mcp
