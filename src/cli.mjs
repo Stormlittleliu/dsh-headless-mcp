@@ -120,6 +120,7 @@ async function main() {
       console.log(`backend: ${status.backend}`);
       console.log(`node: ${status.node} (supports DSH: ${status.nodeSupportsDsh})`);
       console.log(`bootstrap: ${status.bootstrapEnabled ? "enabled" : "disabled"}`);
+      console.log(`force npx: ${status.forceNpx ? "yes" : "no"}`);
       console.log(`local dsh: ${status.localDsh || "(none)"}`);
       console.log(`runtime dir: ${status.runtimeDir}`);
       console.log(`prebuilt artifacts: ${status.prebuilt.length}`);

@@ -1,6 +1,19 @@
 # Execution plan: staged, modular, dependency-audited
 
 Status: confirmed plan, 2026-11-29. Baseline: `dsh-headless-mcp@0.2.0`.
+
+Implementation status after the 2026-11-29 parallel run:
+
+| Stage | State | Evidence |
+|---|---|---|
+| 0 contracts | done | `docs/contracts/`, `scripts/check-contracts.mjs`, `test/contracts.test.mjs` |
+| 1 runtime resolution | done in 0.2.0 | local/npx bootstrap, `dsh_runtime`, `runtime status` |
+| 2 builder spike | done: mechanism GO, under-budget artifact NO-GO | `docs/runtime-builder-spike.md`, `docs/runtime-builder-metrics.md`, `packages/runtime-builder/` |
+| 3 prebuilt artifacts | closed pending a budget revision | 1,145.87 MB raw / 569.60 MB pruned; budget 250 MB |
+| 4 integrations | done in 0.2.0 | 4 plugin faces + 3 marketplaces, `integrations:check` |
+| 5 hardening | done scaffolding | CI matrix, `scripts/check-budget.mjs`, `docs/hardening.md` |
+| 6 release | pending | npm/GitHub auth required |
+| 7 embedded ③ | deferred | not started |
 The goal is a small MCP bridge with a pluggable DSH runtime, not a monolith.
 
 ## 1. Design rules that prevent module fights
@@ -137,6 +150,13 @@ Go/no-go: if the artifact cannot run on Windows + Linux, or uncompressed size is
 above the agreed budget (record first; target <= 250 MB per platform), stop custom
 building and ship the npx path plus mirrored official tarballs instead.
 
+Measured outcome (2026-11-29): the builder mechanism works (dry-run, staging,
+checksum, SBOM, typed failures), but the official closure is 1,145.87 MB raw and
+569.60 MB after an honest headless prune on win-x64. **NO-GO for a prebuilt
+artifact under the 250 MB gate.** Keep npx as the default; the builder remains a
+dev/measurement tool. See [`docs/runtime-builder-spike.md`](docs/runtime-builder-spike.md)
+and [`docs/runtime-builder-metrics.md`](docs/runtime-builder-metrics.md).
+
 ### Stage 3 - Prebuilt artifacts ② (3-5 days)
 
 Objective: offline/restricted users install a verified runtime without npm.
@@ -156,6 +176,11 @@ Acceptance:
 
 Gate: if only one platform is viable, publish it as optional and keep npx as the
 general path; Stage 4/6 must not be blocked.
+
+Decision (2026-11-29): **closed**. Stage 2 measured the official closure at
+1,145.87 MB raw / 569.60 MB pruned, 2.3-4.6x the budget. Ship npx plus a mirrored,
+checksummed official wrapper tarball instead; do not start custom artifacts without
+new evidence or an explicit budget revision (~600 MiB/platform).
 
 ### Stage 4 - Integrations and distribution (1-2 days; baseline exists)
 

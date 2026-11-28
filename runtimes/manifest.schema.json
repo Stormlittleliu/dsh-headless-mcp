@@ -1,0 +1,75 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Stormlittleliu/dsh-headless-mcp/runtimes/manifest.schema.json",
+  "title": "dsh-headless-mcp runtime manifest",
+  "description": "Contract for runtimes/manifest.json, schema id dsh-headless-mcp/runtime-manifest/v1. Writers may add optional fields; readers must ignore unknown fields. Breaking changes require a new schema id (v2) and a matching update to src/runtime.mjs RUNTIME_SCHEMA, this file, and docs/contracts/version-axes.md.",
+  "$comment": "Validated by scripts/check-contracts.mjs. The manifest is a data boundary only: the bridge reads it, the runtime builder writes it, and neither imports the other.",
+  "type": "object",
+  "required": ["schema", "dshVersion", "npmPackage", "engines", "prebuilt"],
+  "properties": {
+    "schema": {
+      "const": "dsh-headless-mcp/runtime-manifest/v1",
+      "description": "Runtime manifest schema axis; see docs/contracts/version-axes.md. Must equal src/runtime.mjs RUNTIME_SCHEMA."
+    },
+    "dshVersion": {
+      "type": "string",
+      "pattern": "^\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z.-]+)?(?:\\+[0-9A-Za-z.-]+)?$",
+      "description": "Exact pinned DSH version used by every backend. Must equal src/runtime.mjs DSH_VERSION; every prebuilt entry that declares version must equal it too."
+    },
+    "npmPackage": {
+      "type": "string",
+      "pattern": "^@[a-z0-9][a-z0-9._-]*/[a-z0-9][a-z0-9._-]*$",
+      "description": "Official DSH npm package consumed by the npx backend. Must equal src/runtime.mjs DSH_PACKAGE."
+    },
+    "engines": {
+      "type": "object",
+      "description": "Runtime engine requirements for the DSH backends (not the bridge; the bridge has its own engines.node in package.json).",
+      "required": ["node"],
+      "properties": {
+        "node": {
+          "type": "string",
+          "pattern": "^>=\\d+\\.\\d+\\.\\d+$",
+          "description": "Minimum Node.js version for the pinned DSH runtime. Must equal the minimum encoded by DSH_MIN_NODE in src/runtime.mjs (rendered as >=major.minor.patch)."
+        }
+      },
+      "additionalProperties": true
+    },
+    "prebuilt": {
+      "type": "array",
+      "description": "Optional prebuilt runtime artifacts. Empty until release artifacts exist; consumers must fall back when an entry is missing or invalid, never silently download an unpinned artifact.",
+      "items": {
+        "type": "object",
+        "required": ["platform", "url", "sha256"],
+        "properties": {
+          "platform": {
+            "type": "string",
+            "pattern": "^(win|linux|darwin)-(x64|arm64)$",
+            "description": "Artifact platform token: <os>-<arch>. Canonical tokens are win-x64, linux-x64, darwin-x64, darwin-arm64."
+          },
+          "url": {
+            "type": "string",
+            "pattern": "^https://\\S+$",
+            "description": "Immutable release URL (GitHub Releases asset). HTTPS only; never a mutable branch or local path."
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[a-fA-F0-9]{64}$",
+            "description": "SHA-256 of the archive bytes; the install/verify path must abort on mismatch."
+          },
+          "version": {
+            "type": "string",
+            "pattern": "^\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z.-]+)?(?:\\+[0-9A-Za-z.-]+)?$",
+            "description": "Optional here for forward compatibility; scripts/check-runtime.mjs requires it for release entries, where it must equal dshVersion."
+          },
+          "sizeBytes": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Optional archive size in bytes, recorded for release budgeting."
+          }
+        },
+        "additionalProperties": true
+      }
+    }
+  },
+  "additionalProperties": true
+}

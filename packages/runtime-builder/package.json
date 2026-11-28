@@ -1,0 +1,16 @@
+{
+  "name": "@dsh-headless-mcp/runtime-builder",
+  "version": "0.1.0-spike",
+  "private": true,
+  "description": "Stage 2 ① spike: pin, stage, smoke-test and hash a headless DSH runtime from an exact npm version. Dev tool only; never a bridge dependency.",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "dry-run": "node build.mjs --dry-run",
+    "smoke": "node build.mjs --dry-run"
+  }
+}

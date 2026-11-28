@@ -8,6 +8,14 @@
 - Backend resolution: local `dsh` (`DSH_CLI`) → npx bootstrap → clear error.
 - `dsh_runtime` MCP tool and `dsh-headless runtime status|bootstrap` CLI.
 - `runtimes/manifest.json` pins the tested DSH version; `runtime:check` validates it.
+- Stage 0 contracts: RuntimeBackend/RuntimeManifest/RunResult docs, version axes,
+  JSON schema, and `scripts/check-contracts.mjs` import-boundary gate.
+- CLI integration tests for runtime status, execute, usage, sessions, transcript.
+- Stage 5 CI matrix (Windows/Linux/macOS × Node 22/24), dependency/size budget,
+  runtime-blob and secret gates.
+- Stage 2 measurement: builder prototype works, but the official closure is
+  1,145.87 MB raw / 569.60 MB pruned; prebuilt artifacts are NO-GO under the
+  250 MB gate. npx plus a mirrored official tarball remains the path.
 - Conditional Node requirement documented: bridge >= 22.19; npx bootstrap needs
   >= 24.9; local DSH can be used on older Node.
 

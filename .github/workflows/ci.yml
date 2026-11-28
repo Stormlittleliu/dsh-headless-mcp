@@ -5,24 +5,74 @@ on:
     branches: [main]
   pull_request:
 
+# Least privilege: the workflow only reads the repository and runs local tests.
+permissions:
+  contents: read
+
+# Cancel superseded pull-request runs; let main-branch runs finish.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   test:
-    name: node ${{ matrix.node }} / ${{ matrix.os }}
+    name: test / ${{ matrix.os }} / node ${{ matrix.node }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        # Windows + Linux are the supported platforms; macOS is best effort
+        # (macos-latest is arm64, which also exercises a non-x64 architecture).
+        os: [ubuntu-latest, windows-latest, macos-latest]
         node: [22.x, 24.x]
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node }}
           cache: npm
-      - run: npm ci
-      - run: npm run check
-      - run: npm run integrations:check
-      - run: npm test
-      - run: npm run pack:check
+
+      - name: Install dependencies
+        run: npm ci
+
+      # The tests pick mock-dsh.cmd on win32 and mock-dsh.sh elsewhere and chmod
+      # the shell fixture themselves. This step keeps the checkout mode explicit
+      # so the shell fixture is executable even if git file modes are lost.
+      - name: Make mock shell fixture executable (Linux/macOS)
+        if: runner.os != 'Windows'
+        run: chmod +x test/fixtures/mock-dsh.sh
+
+      - name: Syntax check
+        run: npm run check
+
+      - name: Integrations check
+        run: npm run integrations:check
+
+      - name: Tests (Linux/macOS/Windows matrix)
+        run: npm test
+
+      - name: Package dry run
+        run: npm run pack:check
+
+  # Stage 5 hardening gate: dependency, size, runtime-blob, telemetry and secret
+  # budgets. The measured file set from `npm pack --dry-run --json` is
+  # platform-independent, so one canonical runner avoids npm-version noise in
+  # the size numbers. It needs no install or network beyond the runner's npm.
+  budget:
+    name: budget / ubuntu-latest / node 24.x
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.x
+
+      - name: Syntax check the budget gate
+        run: node --check scripts/check-budget.mjs
+
+      - name: Dependency, package size, blob, telemetry and secret budget
+        run: node scripts/check-budget.mjs

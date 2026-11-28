@@ -4,8 +4,10 @@ Context: `dsh-headless-mcp` is a small MCP bridge. The actual agent runtime is
 DeepSeek Harness (DSH). Users currently need a `dsh` CLI. This document compares
 three ways to provide that runtime and recommends a layered design.
 
-Status: 0.2.0 implements the npx bootstrap path below; ① and ② are the next
-milestones; ③ is deliberately deferred.
+Status: 0.2.0 implements the npx bootstrap path below. Stage 2 (2026-11-29) built
+and measured the ① mechanism: the official closure is 1,145.87 MB raw / 569.60 MB
+pruned, so custom prebuilt artifacts are NO-GO under the 250 MB gate. npx plus a
+mirrored official wrapper tarball remains the default; ③ stays deferred.
 
 ## Options
 
