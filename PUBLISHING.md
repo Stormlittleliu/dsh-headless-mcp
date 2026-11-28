@@ -25,6 +25,12 @@ The script verifies tests/budget/plugin validation, pushes `main`, tags and push
 `v0.2.0`, publishes to npm, and optionally creates a GitHub release with
 `-CreateGitHubRelease` (requires authenticated `gh`).
 
+Local staging done on this machine:
+
+- tag `v0.2.0` (not pushed);
+- package tarball `release/dsh-headless-mcp-0.2.0.tgz` (not committed);
+- `npm publish --dry-run` passes and no longer warns about `bin` paths.
+
 The code is ready; publishing needs your GitHub/npm credentials. Nothing here has
 been pushed or published yet.
 

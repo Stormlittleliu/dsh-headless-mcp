@@ -33,8 +33,8 @@
     "node": ">=22.19.0"
   },
   "bin": {
-    "dsh-headless-mcp": "./bin/mcp.mjs",
-    "dsh-headless": "./bin/cli.mjs"
+    "dsh-headless-mcp": "bin/mcp.mjs",
+    "dsh-headless": "bin/cli.mjs"
   },
   "files": [
     "bin/",
