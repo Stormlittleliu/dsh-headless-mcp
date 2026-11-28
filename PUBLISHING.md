@@ -4,9 +4,9 @@
 
 Published to GitHub:
 
-- `main` pushed at `e57a401`;
-- tag `v0.2.0` pushed;
+- `main` at `3c4d226`; tag `v0.2.0` points at the same code commit;
 - repository: https://github.com/Stormlittleliu/dsh-headless-mcp
+- CI run 3: all 7 jobs green (Windows/Linux/macOS x Node 22/24 + budget);
 - release notes: `docs/release-0.2.0.md` (create the GitHub Release from this file).
 
 Ready and verified:
