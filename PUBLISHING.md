@@ -1,4 +1,29 @@
-﻿# Publishing checklist
+# Publishing checklist
+
+## 0.2.0 status (2026-11-29)
+
+Ready in the repository:
+
+- version `0.2.0`, 39 tests + contracts/CLI/runtime gates, budget pass;
+- plugin faces + marketplace catalogs regenerated and validated;
+- release notes: `docs/release-0.2.0.md`;
+- one-command release script: `scripts/release-0.2.0.ps1`.
+
+Blocked by credentials on this machine:
+
+- npm is not logged in (`npm whoami` fails);
+- GitHub repository `Stormlittleliu/dsh-headless-mcp` does not exist yet and `gh`
+  is not installed.
+
+After running `npm login` and creating the GitHub repository, run:
+
+```powershell
+pwsh -File .\scripts\release-0.2.0.ps1
+```
+
+The script verifies tests/budget/plugin validation, pushes `main`, tags and pushes
+`v0.2.0`, publishes to npm, and optionally creates a GitHub release with
+`-CreateGitHubRelease` (requires authenticated `gh`).
 
 The code is ready; publishing needs your GitHub/npm credentials. Nothing here has
 been pushed or published yet.
@@ -48,6 +73,9 @@ claude plugin validate .\integrations\claude --strict
 
 `integrations:check` is also part of `npm test`. A stale skill copy or version
 mismatch fails the check.
+
+Release notes for the GitHub/npm release: [`docs/release-0.2.0.md`](docs/release-0.2.0.md).
+The automated path is [`scripts/release-0.2.0.ps1`](scripts/release-0.2.0.ps1).
 
 ## 3. Publish to npm
 
