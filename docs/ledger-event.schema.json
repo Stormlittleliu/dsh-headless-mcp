@@ -1,0 +1,73 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Stormlittleliu/dsh-headless-mcp/docs/ledger-event.schema.json",
+  "title": "dsh-headless-mcp usage ledger event",
+  "description": "One local usage record. Additional properties are allowed for forward compatibility.",
+  "type": "object",
+  "required": ["schema", "ts", "callId", "agent", "tool", "outcome"],
+  "properties": {
+    "schema": { "const": "dsh-headless-mcp/ledger/v1" },
+    "ts": { "type": "string", "format": "date-time" },
+    "callId": { "type": "string" },
+    "agent": {
+      "type": "object",
+      "required": ["name"],
+      "properties": {
+        "name": { "type": "string" },
+        "version": { "type": "string" }
+      },
+      "additionalProperties": true
+    },
+    "server": {
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "version": { "type": "string" }
+      },
+      "additionalProperties": true
+    },
+    "tool": { "type": "string" },
+    "cwd": { "type": "string" },
+    "permission": { "enum": ["read-only", "workspace-write", "danger-full-access"] },
+    "taskHash": { "type": ["string", "null"] },
+    "taskChars": { "type": "integer", "minimum": 0 },
+    "taskPreview": { "type": "string" },
+    "sessionId": { "type": ["string", "null"] },
+    "runId": { "type": ["string", "null"] },
+    "outcome": { "enum": ["ok", "error", "timeout"] },
+    "exitCode": { "type": ["integer", "null"] },
+    "reason": { "type": ["string", "null"] },
+    "wallSeconds": { "type": ["number", "null"], "minimum": 0 },
+    "usage": {
+      "type": ["object", "null"],
+      "properties": {
+        "inputTokens": { "type": "integer" },
+        "outputTokens": { "type": "integer" },
+        "cacheReadTokens": { "type": "integer" },
+        "cacheWriteTokens": { "type": "integer" },
+        "totalTokens": { "type": "integer" }
+      },
+      "additionalProperties": true
+    },
+    "tools": { "type": ["object", "null"], "additionalProperties": { "type": "integer" } },
+    "plan": {
+      "type": ["object", "null"],
+      "properties": {
+        "goal": { "type": "string" },
+        "steps": { "type": ["integer", "null"] }
+      },
+      "additionalProperties": true
+    },
+    "verify": {
+      "type": ["object", "null"],
+      "properties": {
+        "ok": { "type": "boolean" },
+        "exitCode": { "type": "integer" },
+        "wallSeconds": { "type": "number" }
+      },
+      "additionalProperties": true
+    },
+    "runDir": { "type": ["string", "null"] }
+  },
+  "additionalProperties": true
+}

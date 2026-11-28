@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["goal", "steps", "acceptance", "risks"],
+  "properties": {
+    "goal": {
+      "type": "string",
+      "description": "One sentence describing what must be true when the plan is done."
+    },
+    "steps": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "title", "action", "files"],
+        "properties": {
+          "id": { "type": "integer" },
+          "title": { "type": "string" },
+          "action": {
+            "type": "string",
+            "description": "Concrete instruction a separate executor can carry out without re-planning."
+          },
+          "files": {
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "Workspace-relative files this step reads or writes."
+          }
+        }
+      }
+    },
+    "acceptance": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Shell commands or observable checks that prove the goal."
+    },
+    "risks": {
+      "type": "array",
+      "items": { "type": "string" }
+    }
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "goal": "Add pagination to the list endpoint without changing the existing response shape.",
+  "steps": [
+    {
+      "id": 1,
+      "title": "Update the list handler",
+      "action": "Read src/list.ts. Parse optional offset and limit query parameters with defaults 0 and 50. Clamp limit to 1..100. Slice the result set and keep the existing JSON response shape unchanged.",
+      "files": ["src/list.ts"]
+    },
+    {
+      "id": 2,
+      "title": "Add pagination tests",
+      "action": "Add tests covering defaults, limit-only, offset-only, offset past the end, and limit above 100. Assert the response shape is identical to before pagination.",
+      "files": ["test/list.test.ts"]
+    },
+    {
+      "id": 3,
+      "title": "Run acceptance",
+      "action": "Run the acceptance command from the workspace root and fix only implementation defects until it passes.",
+      "files": ["src/list.ts", "test/list.test.ts"]
+    }
+  ],
+  "acceptance": ["npm test -- list"],
+  "risks": [
+    "Existing callers may rely on receiving the full unpaginated list.",
+    "The project may use a custom test runner; inspect package.json before running."
+  ]
+}

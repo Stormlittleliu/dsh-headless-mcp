@@ -1,0 +1,94 @@
+# Publishing checklist
+
+The code is ready; publishing needs your GitHub/npm credentials. Nothing here has
+been pushed or published yet.
+
+## 1. Create the GitHub repository
+
+Repository: `Stormlittleliu/dsh-headless-mcp` (public, MIT).
+
+Description (paste verbatim into GitHub):
+
+> Headless DeepSeek Harness (DSH) executor MCP server. Delegate coding tasks from
+> Codex, Claude Code, Cursor or any MCP agent to DeepSeek via DSH headless sessions.
+> Planner-executor handoff, usage ledger, transcripts, no desktop required.
+
+Topics:
+
+```
+deepseek deepseek-harness dsh mcp mcp-server headless executor codex claude-code
+cursor agent-delegation planner-executor subagent usage-ledger
+```
+
+Then:
+
+```powershell
+cd E:\dsh\dsh-headless-mcp
+git init
+git add .
+git commit -m "feat: initial dsh-headless-mcp"
+git branch -M main
+git remote add origin https://github.com/Stormlittleliu/dsh-headless-mcp.git
+git push -u origin main
+```
+
+Create a GitHub release `v0.1.0` after the first push.
+
+## 2. Publish to npm
+
+```powershell
+npm login
+npm whoami
+npm test
+npm run check
+npm run pack:check
+npm publish --access public
+npm view dsh-headless-mcp version
+```
+
+Verify the MCP entry point:
+
+```powershell
+npx -y --package=dsh-headless-mcp dsh-headless-mcp
+```
+
+(It starts a stdio server and waits; Ctrl+C to exit. The CLI entry is
+`npx -y --package=dsh-headless-mcp dsh-headless usage summary`.)
+
+## 3. Discovery listings
+
+- MCP registry: follow the current publisher flow at
+  <https://registry.modelcontextprotocol.io/>. Add a `server.json` for the npm
+  package and the `dsh-headless-mcp` command.
+- [Glama](https://glama.ai/mcp/servers), [Smithery](https://smithery.ai/), [mcp.so](https://mcp.so/)
+  accept community MCP server submissions.
+- [awesome-deepseek-harness-plugins](https://github.com/vvlife/awesome-deepseek-harness-plugins):
+  submit a PR under tools/ecosystem. This is not a `dsh plugin add` bundle, so do not
+  label it as an installable DSH plugin.
+- DSH community/ecosystem lists: add a short entry with the one-liner and the
+  "when to use / when not to use" distinction from README.
+- Codex plugin marketplace (optional): package the MCP config + `skills/plan-exec`
+  as a Codex plugin once the MCP package is stable.
+
+## 4. Post-publish checks
+
+```powershell
+npm view dsh-headless-mcp description keywords repository
+npm pack dsh-headless-mcp --dry-run
+```
+
+Test from a clean directory with a real MCP client:
+
+1. Add the server to Codex / Claude Code.
+2. Restart the client.
+3. Call `dsh_doctor`.
+4. Call `dsh_execute` with a trivial read-only task.
+5. Call `dsh_usage summary` and confirm the ledger recorded the caller.
+
+## 5. Maintenance
+
+- Keep `dsh-headless-mcp` compatible with the public `dsh` CLI; update the
+  compatibility note when DSH changes.
+- Bump `CHANGELOG.md` and `package.json` together.
+- Keep the npm `latest` tag on a stable version.
+- Do not add a network listener without authentication and workspace allowlists.

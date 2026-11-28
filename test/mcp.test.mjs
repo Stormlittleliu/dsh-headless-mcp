@@ -1,0 +1,88 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { chmodSync, existsSync, mkdtempSync, readFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const server = path.join(here, "..", "bin", "mcp.mjs");
+const mockCli = path.join(here, "fixtures", process.platform === "win32" ? "mock-dsh.cmd" : "mock-dsh.sh");
+if (process.platform !== "win32") chmodSync(mockCli, 0o755);
+
+function parse(result) {
+  return JSON.parse(result.content?.[0]?.text ?? "{}");
+}
+
+test("MCP server lists tools, executes with mock DSH, writes the ledger, and reports usage", { timeout: 30000 }, async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "dsh-headless-mcp-test-"));
+  const ledger = path.join(root, "ledger.jsonl");
+  const env = {
+    ...process.env,
+    DSH_CLI: mockCli,
+    DEEPSEEK_API_KEY: "test-key",
+    DSH_HEADLESS_HOME: path.join(root, "home"),
+    DSH_HEADLESS_RUNS: path.join(root, "runs"),
+    DSH_HEADLESS_LEDGER: ledger,
+    DSH_HEADLESS_TEST: "1",
+    MOCK_DSH_MODE: "tool",
+  };
+
+  const transport = new StdioClientTransport({
+    command: process.execPath,
+    args: [server],
+    env,
+    stderr: "inherit",
+  });
+  const client = new Client({ name: "smoke-client", version: "9.9.9" });
+  await client.connect(transport);
+  try {
+    const tools = await client.listTools();
+    const names = tools.tools.map((tool) => tool.name).sort();
+    assert.deepEqual(names, [
+      "dsh_doctor",
+      "dsh_execute",
+      "dsh_run_plan",
+      "dsh_scout",
+      "dsh_sessions",
+      "dsh_transcript",
+      "dsh_usage",
+    ]);
+
+    const doctor = parse(await client.callTool({ name: "dsh_doctor", arguments: {} }));
+    assert.equal(doctor.ok, true);
+
+    const executed = parse(
+      await client.callTool({
+        name: "dsh_execute",
+        arguments: { task: "implement the thing", cwd: here, permission: "read-only", timeout_sec: 30 },
+      }),
+    );
+    assert.equal(executed.ok, true);
+    assert.match(executed.report, /MOCK-OK: implement the thing/);
+    assert.equal(executed.sessionId, "session-mock-1234");
+    assert.ok(existsSync(executed.runDir));
+
+    assert.ok(existsSync(ledger));
+    const rows = readFileSync(ledger, "utf8").trim().split(/\r?\n/).map(JSON.parse);
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].tool, "dsh_execute");
+    assert.equal(rows[0].agent.name, "smoke-client");
+    assert.equal(rows[0].agent.version, "9.9.9");
+    assert.equal(rows[0].outcome, "ok");
+    assert.ok(rows[0].taskHash.startsWith("sha256:"));
+
+    const usage = parse(await client.callTool({ name: "dsh_usage", arguments: { action: "summary", since_days: 1 } }));
+    assert.equal(usage.totals.calls, 1);
+    assert.equal(usage.byAgent["smoke-client"].calls, 1);
+
+    const transcript = parse(
+      await client.callTool({ name: "dsh_transcript", arguments: { run_dir: executed.runDir, max_chars: 5000 } }),
+    );
+    assert.match(transcript.markdown, /MOCK-OK/);
+  } finally {
+    await client.close();
+  }
+});

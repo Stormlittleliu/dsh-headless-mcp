@@ -1,0 +1,16 @@
+# Add this block to ~/.codex/config.toml, then restart Codex.
+# MCP servers are loaded when a Codex process starts, so an already-open
+# conversation will not see the tools until Codex restarts.
+
+[mcp_servers.dsh_headless]
+command = "npx"
+args = ["-y", "dsh-headless-mcp"]
+tool_timeout_sec = 3600
+startup_timeout_sec = 30
+default_tools_approval_mode = "approve"
+
+# If your environment needs a proxy for DSH itself, add:
+# [mcp_servers.dsh_headless.env]
+# HTTP_PROXY = "http://127.0.0.1:7897"
+# HTTPS_PROXY = "http://127.0.0.1:7897"
+# NO_PROXY = "localhost,127.0.0.1,::1"

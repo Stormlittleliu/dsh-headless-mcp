@@ -1,0 +1,62 @@
+{
+  "name": "dsh-headless-mcp",
+  "version": "0.1.0",
+  "description": "Headless DeepSeek Harness (DSH) executor MCP server. Delegate coding tasks from Codex, Claude Code, Cursor or any MCP agent to DeepSeek via DSH headless sessions. Planner-executor handoff, usage ledger, transcripts, no desktop required.",
+  "type": "module",
+  "license": "MIT",
+  "author": "Stormlittleliu",
+  "homepage": "https://github.com/Stormlittleliu/dsh-headless-mcp",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Stormlittleliu/dsh-headless-mcp.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Stormlittleliu/dsh-headless-mcp/issues"
+  },
+  "keywords": [
+    "deepseek",
+    "deepseek-harness",
+    "dsh",
+    "mcp",
+    "mcp-server",
+    "headless",
+    "executor",
+    "codex",
+    "claude-code",
+    "cursor",
+    "agent-delegation",
+    "planner-executor",
+    "subagent",
+    "usage-ledger"
+  ],
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "bin": {
+    "dsh-headless-mcp": "./bin/mcp.mjs",
+    "dsh-headless": "./bin/cli.mjs"
+  },
+  "files": [
+    "bin/",
+    "src/",
+    "skills/",
+    "examples/",
+    "docs/",
+    "llms.txt",
+    "README.md",
+    "README.zh.md",
+    "LICENSE",
+    "SECURITY.md",
+    "CHANGELOG.md"
+  ],
+  "scripts": {
+    "check": "node --check src/core.mjs && node --check src/ledger.mjs && node --check src/transcript.mjs && node --check src/mcp.mjs && node --check src/cli.mjs && node --check bin/mcp.mjs && node --check bin/cli.mjs",
+    "test": "node --test test/core.test.mjs test/mcp.test.mjs",
+    "test:mcp": "node --test test/mcp.test.mjs",
+    "pack:check": "npm pack --dry-run"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "zod": "^4.6.7"
+  }
+}

@@ -1,0 +1,283 @@
+#!/usr/bin/env node
+import { readFileSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { VERSION, doctor, runHeadless, runPlan, scout } from "./core.mjs";
+import { ledgerInfo, readLedger, recordAndAppend, summarize } from "./ledger.mjs";
+import {
+  listSessions,
+  readRunEvents,
+  readSessionEvents,
+  renderRunMarkdown,
+  renderSessionMarkdown,
+} from "./transcript.mjs";
+
+const CLIENT = { name: "dsh-headless CLI", version: VERSION };
+
+function parseArgs(argv) {
+  const flags = {};
+  const rest = [];
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (!arg.startsWith("--")) {
+      rest.push(arg);
+      continue;
+    }
+    const equal = arg.indexOf("=");
+    if (equal > 0) {
+      flags[arg.slice(2, equal)] = arg.slice(equal + 1);
+      continue;
+    }
+    const key = arg.slice(2);
+    const next = argv[i + 1];
+    if (next !== undefined && !next.startsWith("--")) {
+      flags[key] = next;
+      i += 1;
+    } else {
+      flags[key] = true;
+    }
+  }
+  return { flags, rest };
+}
+
+function readTask(flags) {
+  if (flags.task) return String(flags.task);
+  if (flags["task-file"]) return readFileSync(path.resolve(String(flags["task-file"])), "utf8");
+  throw new Error("Pass --task or --task-file.");
+}
+
+function usage() {
+  return `dsh-headless ${VERSION}
+
+Headless DeepSeek Harness executor for MCP agents and scripts.
+
+Usage:
+  dsh-headless doctor [--json]
+  dsh-headless execute --task <text> | --task-file <file> [--cwd <dir>] [--permission <preset>]
+                       [--session-id <id>] [--timeout-sec <n>] [--json]
+  dsh-headless run-plan --plan-file <plan.json> [--cwd <dir>] [--verify <command>]
+                       [--permission <preset>] [--mode strict|adaptive] [--timeout-sec <n>] [--json]
+  dsh-headless scout --task <text> | --task-file <file> [--cwd <dir>] [--out <CONTEXT.md>] [--json]
+  dsh-headless sessions [--limit <n>]
+  dsh-headless transcript --session-id <id> | --run-dir <dir> [--out <file.md>] [--json]
+  dsh-headless usage [summary|events] [--since-days <n>] [--client <name>] [--tool <name>] [--limit <n>] [--json]
+  dsh-headless mcp
+
+Permissions: read-only | workspace-write | danger-full-access
+Defaults: cwd=current directory, permission=workspace-write, timeout=1800s
+`;
+}
+
+function humanResult(result) {
+  console.log(result.text?.trim() || "(no final message)");
+  console.log(
+    `\n[dsh-headless] ok=${result.ok} exit=${result.exitCode} wall=${result.wallSeconds}s ` +
+      `tokens=${result.usage?.inputTokens ?? 0}+${result.usage?.outputTokens ?? 0} ` +
+      `session=${result.sessionId || "-"}\n[dsh-headless] run dir: ${result.runDir}`,
+  );
+}
+
+function record(args) {
+  try {
+    recordAndAppend({ client: CLIENT, ...args });
+  } catch (error) {
+    console.error(`[dsh-headless] ledger write failed: ${error.message}`);
+  }
+}
+
+async function main() {
+  const [command, ...argv] = process.argv.slice(2);
+  const { flags, rest } = parseArgs(argv);
+  const asJson = Boolean(flags.json);
+
+  if (!command || command === "--help" || command === "help" || flags.help) {
+    console.log(usage());
+    return 0;
+  }
+
+  if (command === "mcp") {
+    await import("./mcp.mjs");
+    return null;
+  }
+
+  if (command === "doctor") {
+    const report = { ...doctor({ dshCli: flags["dsh-cli"] }), ledger: ledgerInfo() };
+    if (asJson) {
+      console.log(JSON.stringify(report, null, 2));
+    } else {
+      console.log(`dsh-headless ${report.version} (node ${report.node}, ${report.platform})`);
+      for (const [name, check] of Object.entries(report.checks)) {
+        const value = check.value && typeof check.value === "object" ? JSON.stringify(check.value) : check.value ?? "";
+        console.log(`  ${check.ok ? "ok  " : "FAIL"} ${name}${check.ok ? ` ${value}` : ` ERROR: ${check.error}`}`);
+      }
+      console.log(`  ledger ${report.ledger.path} (${report.ledger.bytes} bytes)`);
+      console.log(report.ok ? "doctor: all checks passed" : "doctor: something is missing");
+    }
+    return report.ok ? 0 : 1;
+  }
+
+  if (command === "execute") {
+    const task = readTask(flags);
+    const cwd = path.resolve(String(flags.cwd || process.cwd()));
+    const permission = String(flags.permission || "workspace-write");
+    const result = await runHeadless({
+      task,
+      cwd,
+      permission,
+      sessionId: flags["session-id"] ? String(flags["session-id"]) : undefined,
+      timeoutSec: Number(flags["timeout-sec"] || 1800),
+      dshCli: flags["dsh-cli"] ? String(flags["dsh-cli"]) : undefined,
+      runsDir: flags["runs-dir"] ? String(flags["runs-dir"]) : undefined,
+    });
+    record({ tool: "dsh_execute", task, cwd, permission, result });
+    if (asJson) console.log(JSON.stringify(result, null, 2));
+    else humanResult(result);
+    return result.ok ? 0 : 1;
+  }
+
+  if (command === "run-plan") {
+    if (!flags["plan-file"]) throw new Error("Pass --plan-file <plan.json>.");
+    const plan = JSON.parse(readFileSync(path.resolve(String(flags["plan-file"])), "utf8"));
+    const cwd = path.resolve(String(flags.cwd || process.cwd()));
+    const permission = String(flags.permission || "workspace-write");
+    const result = await runPlan({
+      plan,
+      cwd,
+      permission,
+      mode: String(flags.mode || "strict"),
+      verify: flags.verify ? String(flags.verify) : undefined,
+      timeoutSec: Number(flags["timeout-sec"] || 1800),
+      dshCli: flags["dsh-cli"] ? String(flags["dsh-cli"]) : undefined,
+      runsDir: flags["runs-dir"] ? String(flags["runs-dir"]) : undefined,
+    });
+    record({ tool: "dsh_run_plan", task: plan.goal, cwd, permission, result, plan, verify: result.verify });
+    if (asJson) console.log(JSON.stringify(result, null, 2));
+    else {
+      humanResult(result);
+      if (result.verify) {
+        console.log(`\n[dsh-headless] verify: ${result.verify.ok ? "PASS" : "FAIL"} (exit ${result.verify.exitCode})`);
+        if (!result.verify.ok && result.verify.output) console.log(result.verify.output);
+      }
+    }
+    return result.ok ? 0 : 1;
+  }
+
+  if (command === "scout") {
+    const task = readTask(flags);
+    const cwd = path.resolve(String(flags.cwd || process.cwd()));
+    const result = await scout({
+      task,
+      cwd,
+      out: flags.out ? path.resolve(String(flags.out)) : undefined,
+      timeoutSec: Number(flags["timeout-sec"] || 900),
+      dshCli: flags["dsh-cli"] ? String(flags["dsh-cli"]) : undefined,
+      runsDir: flags["runs-dir"] ? String(flags["runs-dir"]) : undefined,
+    });
+    record({ tool: "dsh_scout", task, cwd, permission: "read-only", result });
+    if (asJson) console.log(JSON.stringify(result, null, 2));
+    else {
+      console.log(result.context?.trim() || result.text?.trim() || "(no context)");
+      console.log(`\n[dsh-headless] context: ${result.contextPath}\n[dsh-headless] run dir: ${result.runDir}`);
+    }
+    return result.ok ? 0 : 1;
+  }
+
+  if (command === "sessions") {
+    const rows = listSessions({ limit: Number(flags.limit || 20) });
+    if (asJson) console.log(JSON.stringify(rows, null, 2));
+    else if (rows.length === 0) console.log("No DSH sessions found.");
+    else {
+      for (const row of rows) {
+        console.log(
+          `${new Date(row.updatedAt).toISOString()}  ${row.sessionId}  ${row.cwd}  ${(row.bytes / 1024).toFixed(1)} KB`,
+        );
+      }
+    }
+    return 0;
+  }
+
+  if (command === "transcript") {
+    let events;
+    let source;
+    if (flags["session-id"]) {
+      const session = readSessionEvents(String(flags["session-id"]));
+      events = session.events;
+      source = session.file;
+    } else if (flags["run-dir"]) {
+      const runDir = path.resolve(String(flags["run-dir"]));
+      events = readRunEvents(runDir);
+      source = path.join(runDir, "stdout.jsonl");
+    } else {
+      throw new Error("Pass --session-id <id> or --run-dir <dir>.");
+    }
+    if (asJson) {
+      console.log(JSON.stringify({ source, events }, null, 2));
+      return 0;
+    }
+    const markdown = flags["run-dir"]
+      ? renderRunMarkdown(events, { maxChars: 200000 })
+      : renderSessionMarkdown(events, { maxChars: 200000 });
+    if (flags.out) {
+      const outPath = path.resolve(String(flags.out));
+      writeFileSync(outPath, markdown, "utf8");
+      console.log(`wrote ${markdown.length} chars to ${outPath}`);
+    } else {
+      console.log(markdown);
+    }
+    return 0;
+  }
+
+  if (command === "usage") {
+    const action = rest[0] || "summary";
+    if (action === "events") {
+      const rows = readLedger({
+        sinceDays: Number(flags["since-days"] || 30),
+        client: flags.client ? String(flags.client) : undefined,
+        tool: flags.tool ? String(flags.tool) : undefined,
+        limit: Number(flags.limit || 50),
+      });
+      if (asJson) console.log(JSON.stringify({ ...ledgerInfo(), events: rows }, null, 2));
+      else {
+        console.log(`ledger: ${ledgerInfo().path}`);
+        for (const row of rows) {
+          console.log(
+            `${row.ts}  ${row.agent?.name || "?"}  ${row.tool}  ${row.outcome}  ${row.wallSeconds ?? "-"}s  ${row.sessionId || "-"}`,
+          );
+        }
+      }
+      return 0;
+    }
+    const report = summarize({
+      sinceDays: Number(flags["since-days"] || 30),
+      client: flags.client ? String(flags.client) : undefined,
+      tool: flags.tool ? String(flags.tool) : undefined,
+    });
+    if (asJson) console.log(JSON.stringify(report, null, 2));
+    else {
+      console.log(`ledger: ${report.ledger} (last ${report.sinceDays} days)`);
+      console.log(
+        `calls=${report.totals.calls} success=${report.totals.successRate}% ` +
+          `tokens=${report.totals.inputTokens}+${report.totals.outputTokens} wall=${report.totals.wallSeconds}s`,
+      );
+      for (const [name, stats] of Object.entries(report.byAgent)) {
+        console.log(
+          `  ${name}: calls=${stats.calls} ok=${stats.ok} error=${stats.error} timeout=${stats.timeout} ` +
+            `avgWall=${(stats.wallSeconds / Math.max(1, stats.calls)).toFixed(1)}s`,
+        );
+      }
+    }
+    return 0;
+  }
+
+  console.error(`Unknown command: ${command}\n`);
+  console.error(usage());
+  return 1;
+}
+
+main()
+  .then((code) => {
+    if (typeof code === "number") process.exitCode = code;
+  })
+  .catch((error) => {
+    console.error(`dsh-headless: ${error.message}`);
+    process.exitCode = 1;
+  });

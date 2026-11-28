@@ -1,0 +1,205 @@
+# dsh-headless-mcp
+
+**给任何 agent 一个 DeepSeek 执行器。**
+
+[English](README.md) | 中文
+
+一个很小的 MCP server：把编码任务交给 **DeepSeek Harness（DSH）** 的 headless 会话执行。
+不需要 DSH 桌面端、不需要 web host、不需要安装 DSH 插件——只要 `dsh` CLI 和 DeepSeek API Key。
+
+[![CI](https://github.com/Stormlittleliu/dsh-headless-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/Stormlittleliu/dsh-headless-mcp/actions/workflows/ci.yml)
+[![npm](https://img.shields.io/npm/v/dsh-headless-mcp.svg)](https://www.npmjs.com/package/dsh-headless-mcp)
+[![license](https://img.shields.io/npm/l/dsh-headless-mcp.svg)](LICENSE)
+
+> 社区项目，非 DeepSeek 官方产品。它使用 DSH 公开的 headless profile；
+> agent、工具、技能、权限都由 DSH 提供，这里不重复实现。
+
+## 为什么需要它
+
+DSH 已经有很好的 MCP 桥，比如
+[`dsh-as-mcp`](https://github.com/xiseliuli/dsh-as-mcp)、
+[`harness-relay-mcp`](https://github.com/tonytanglab/deepseek-harness-relay-mcp) 和
+[`deepseek-harness-for-codex`](https://github.com/Seann0824/deepseek-harness-for-codex)。
+它们运行 DSH **Host**，并把**可见会话**展示在 UI 里——有人盯着屏幕时，这是正确的工具。
+
+`dsh-headless-mcp` 面向另一种情况：planner 或 agent 在 **CI、服务器、容器**里需要一个
+DeepSeek 执行器，而没有 DSH 桌面端/web host 在跑。
+
+- **Headless**：每次调用 spawn `dsh --profile headless`，可续会话。
+- **小**：一个 npm 包、两个运行时依赖、无构建步骤。
+- **规划/执行契约**：plan JSON schema、scout 上下文包、独立验收。
+- **可观测**：本地 usage ledger 记录哪些 agent 在用 DSH、怎么用、花了多少。
+- **可审计**：transcript 可回放推理、工具调用和结果。
+- **代理友好**：代理变量传到子进程时，DSH 的代理策略生效。
+
+## 快速开始
+
+```bash
+npx -y dsh-headless-mcp
+```
+
+以 stdio 启动 MCP server，接到任意 MCP 客户端：
+
+### Codex
+
+```toml
+# ~/.codex/config.toml
+[mcp_servers.dsh_headless]
+command = "npx"
+args = ["-y", "dsh-headless-mcp"]
+tool_timeout_sec = 3600
+startup_timeout_sec = 30
+default_tools_approval_mode = "approve"
+```
+
+重启 Codex 后，让它“通过 dsh-headless-mcp 把实现交给 DeepSeek”。
+
+### Claude Code / Cursor
+
+```json
+{
+  "mcpServers": {
+    "dsh-headless": {
+      "command": "npx",
+      "args": ["-y", "dsh-headless-mcp"]
+    }
+  }
+}
+```
+
+更多配置见 [examples/](examples/)；规划/执行技能见
+[skills/plan-exec/SKILL.md](skills/plan-exec/SKILL.md)。
+
+## 工具
+
+| 工具 | 作用 |
+|---|---|
+| `dsh_execute` | 执行一个自包含任务；可续 `session_id` |
+| `dsh_run_plan` | 校验并执行 plan，可选跑验收命令 |
+| `dsh_scout` | 只读侦察，返回有界的 `CONTEXT.md` |
+| `dsh_sessions` | 列出持久化的 headless 会话 |
+| `dsh_transcript` | 把会话/运行渲染成可读 markdown |
+| `dsh_usage` | 查询本地 usage ledger（按 agent/tool/day） |
+| `dsh_doctor` | 检查 dsh、凭据、权限、代理、ledger |
+
+## Plan → execute → verify
+
+`dsh_run_plan` 接受 planner 产出的 JSON：
+
+```json
+{
+  "goal": "给 list 接口加分页，保持响应结构不变。",
+  "steps": [
+    { "id": 1, "title": "改 handler", "action": "读 src/list.ts，加入 offset/limit 解析……", "files": ["src/list.ts"] },
+    { "id": 2, "title": "加测试", "action": "覆盖默认、仅 limit、仅 offset、越界四种情况。", "files": ["test/list.test.ts"] }
+  ],
+  "acceptance": ["npm test -- list"],
+  "risks": ["现有调用方可能依赖完整响应体。"]
+}
+```
+
+执行器把 plan 当权威，报告偏离；server 会独立跑验收（显式传 `verify`），
+不会只相信执行器自述。
+
+## Usage ledger
+
+每次 execute/scout 追加一行到 `~/.dsh-headless/ledger.jsonl`：
+
+```json
+{
+  "schema": "dsh-headless-mcp/ledger/v1",
+  "ts": "2026-11-29T...Z",
+  "agent": { "name": "Codex", "version": "0.167.0" },
+  "tool": "dsh_run_plan",
+  "cwd": "E:\\repo",
+  "permission": "workspace-write",
+  "taskHash": "sha256:...",
+  "taskChars": 4200,
+  "sessionId": "session-...",
+  "outcome": "ok",
+  "wallSeconds": 99,
+  "usage": { "inputTokens": 0, "outputTokens": 0 },
+  "verify": { "ok": true, "exitCode": 0 },
+  "runDir": "~/.dsh-headless/runs/..."
+}
+```
+
+让 agent 调 `dsh_usage`，就能回答“哪些 agent 在用这个 DSH、跑什么、成功率多少、
+token 花在哪”。CLI 同样可用：
+
+```bash
+npx -y --package=dsh-headless-mcp dsh-headless usage summary
+npx -y --package=dsh-headless-mcp dsh-headless usage events --limit 20
+```
+
+隐私默认值：
+
+- 默认**不存任务正文**，只存 SHA-256 和长度。
+- `DSH_HEADLESS_LOG_TASKS=1` 才存 500 字符的脱敏预览。
+- ledger 只写本地，不发遥测。
+- 凭据永不落盘。
+
+格式见 [docs/ledger.md](docs/ledger.md)，并提供开放 JSON Schema。
+
+## 要求
+
+- Node.js **>= 22.19**。
+- 已安装 DeepSeek Harness，`dsh` 在 PATH 或设置 `DSH_CLI`。
+- `DEEPSEEK_API_KEY`，或 `~/.dsh/.credentials.yaml` 的 `refs.DEEPSEEK_API_KEY`。
+
+## 配置
+
+| 环境变量 | 默认 | 含义 |
+|---|---|---|
+| `DSH_CLI` | 自动 | `dsh`/`dsh.cmd` 路径 |
+| `DSH_HOME` | `~/.dsh` | DSH home（凭据、会话） |
+| `DEEPSEEK_API_KEY` | 从 DSH 凭据读取 | DeepSeek API Key |
+| `DSH_HEADLESS_HOME` | `~/.dsh-headless` | runs 与 ledger 根目录 |
+| `DSH_HEADLESS_RUNS` | `$DSH_HEADLESS_HOME/runs` | 每次运行的日志 |
+| `DSH_HEADLESS_LEDGER` | `$DSH_HEADLESS_HOME/ledger.jsonl` | usage ledger |
+| `DSH_HEADLESS_LOG_TASKS` | 未设置 | `1` 存脱敏任务预览 |
+| `DSH_HEADLESS_CLIENT` | 自动 | MCP 外的调用者名称 |
+
+代理变量（`HTTP_PROXY`、`HTTPS_PROXY`、`NO_PROXY`）传到子进程时，DSH 会遵循。
+MCP 客户端常会清洗子进程环境；需要时在 server 配置里显式传。
+
+## 安全
+
+DSH 使用你传入的权限预设（默认 `workspace-write`）。执行器是该工作区内的自主 agent，
+可以改文件、跑命令；不要指向你不允许 agent 修改的目录。
+
+server 只把 `DEEPSEEK_API_KEY` 注入子进程，不记录它；v0.1 只走 stdio，不监听端口。
+详见 [SECURITY.md](SECURITY.md)。
+
+## 兼容性
+
+- DSH 0.2.x headless profile
+- Windows / macOS / Linux
+- 支持 stdio 的 MCP 客户端（Codex、Claude Code、Cursor、自定义）
+- 不使用 DSH 插件 API 或私有服务，只用公开 `dsh` CLI
+
+## 和同类项目的关系
+
+| | dsh-headless-mcp | dsh-as-mcp | harness-relay-mcp | dsh-exec |
+|---|---|---|---|---|
+| 需要 DSH Host | **否** | 是 | 是 | 桌面端 |
+| MCP server | **是** | 是 | 是 | 否（CLI/HTTP） |
+| DSH UI 可见会话 | 否 | 是 | 是 | 是 |
+| 跨 agent usage ledger | **是** | 单会话 | 部分 | 否 |
+| 适合 | CI、远程、headless agent | 本地可见工作 | 控制平面 | 终端 + 侧边栏 |
+
+## 开发
+
+```bash
+npm install
+npm test
+npm run check
+npm run pack:check
+```
+
+测试使用 mock `dsh` CLI，不需要 API Key，也不需要网络。
+
+## License
+
+MIT。与 DeepSeek 官方无关。“DeepSeek Harness”/“DSH”指上游项目
+<https://github.com/deepseek-ai/deepseek-harness>。
