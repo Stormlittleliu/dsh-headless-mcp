@@ -12,6 +12,7 @@ hand-maintained package because it includes extension code.
 | Claude Code | `integrations/claude` | `.claude-plugin/plugin.json` + `.mcp.json` + `skills/` |
 | Codex | `integrations/codex` | `.codex-plugin/plugin.json` + `.mcp.json` + `skills/` |
 | VS Code | `integrations/vscode` | extension `package.json` + `src/extension.js` + `mcp.json` |
+| Skills | `integrations/*/skills/` | `plan-exec` and `staged-parallel-plan` |
 | DSH ecosystem | `integrations/dsh` | listing entry, not a `dsh plugin add` bundle |
 | Any MCP client | `integrations/mcp` | config snippet |
 

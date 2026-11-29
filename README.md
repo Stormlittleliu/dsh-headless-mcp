@@ -107,8 +107,11 @@ It registers the `dsh-headless` MCP server with VS Code's MCP provider API and a
 `DSH: Bootstrap Runtime` commands. If your VS Code build does not expose the MCP
 provider API, copy `integrations/vscode/mcp.json` to `.vscode/mcp.json`.
 
-More examples: [examples/](examples/). The `skills/plan-exec/SKILL.md` file contains
-a planner/executor skill for Codex and Claude-style skill systems.
+More examples: [examples/](examples/). The `skills/` directory contains:
+
+- `plan-exec` — planner/executor handoff to a headless DSH session;
+- `staged-parallel-plan` — staged modular plans, dependency audits, and
+  contract-first parallel subagent execution (re-splits long tasks when needed).
 
 ## One core, many plugin ecosystems
 

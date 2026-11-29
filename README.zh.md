@@ -71,8 +71,11 @@ default_tools_approval_mode = "approve"
 }
 ```
 
-更多配置见 [examples/](examples/)；规划/执行技能见
-[skills/plan-exec/SKILL.md](skills/plan-exec/SKILL.md)。
+更多配置见 [examples/](examples/)；`skills/` 目录包含：
+
+- [plan-exec](skills/plan-exec/SKILL.md)：planner/executor 分工；
+- [staged-parallel-plan](skills/staged-parallel-plan/SKILL.md)：阶段化模块计划、
+  依赖审计、契约优先的并行 subagent 执行，并在长任务上显式再拆分。
 
 ## 一个内核，多个插件生态
 

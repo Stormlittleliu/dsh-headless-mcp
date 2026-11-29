@@ -1,5 +1,5 @@
-#!/usr/bin/env node
-import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+﻿#!/usr/bin/env node
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -35,11 +35,16 @@ function writeText(relative, value) {
   writeFileSync(file, value.endsWith("\n") ? value : `${value}\n`, "utf8");
 }
 
-function copySkill(integration) {
-  const source = path.join(root, "skills", "plan-exec", "SKILL.md");
-  const target = path.join(root, "integrations", integration, "skills", "plan-exec", "SKILL.md");
-  mkdirSync(path.dirname(target), { recursive: true });
-  cpSync(source, target);
+function copySkills(integration) {
+  const sourceRoot = path.join(root, "skills");
+  for (const entry of readdirSync(sourceRoot, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const source = path.join(sourceRoot, entry.name, "SKILL.md");
+    if (!existsSync(source)) continue;
+    const target = path.join(root, "integrations", integration, "skills", entry.name, "SKILL.md");
+    mkdirSync(path.dirname(target), { recursive: true });
+    cpSync(source, target);
+  }
 }
 
 function copyLogo(integration) {
@@ -66,7 +71,7 @@ writeJson("integrations/agent-plugins/mcp.json", {
   $schema: "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
   mcpServers: { "dsh-headless": { type: "stdio", ...MCP_SERVER } },
 });
-copySkill("agent-plugins");
+copySkills("agent-plugins");
 copyLogo("agent-plugins");
 
 // --- Cursor -----------------------------------------------------------------
@@ -83,7 +88,7 @@ writeJson("integrations/cursor/.cursor-plugin/plugin.json", {
   mcpServers: "./mcp.json",
 });
 writeJson("integrations/cursor/mcp.json", { mcpServers: { "dsh-headless": MCP_SERVER } });
-copySkill("cursor");
+copySkills("cursor");
 copyLogo("cursor");
 
 // --- Claude Code ------------------------------------------------------------
@@ -98,7 +103,7 @@ writeJson("integrations/claude/.claude-plugin/plugin.json", {
   keywords: meta.keywords,
 });
 writeJson("integrations/claude/.mcp.json", { mcpServers: { "dsh-headless": MCP_SERVER } });
-copySkill("claude");
+copySkills("claude");
 copyLogo("claude");
 
 // --- Codex ------------------------------------------------------------------
@@ -132,7 +137,7 @@ writeJson("integrations/codex/.codex-plugin/plugin.json", {
   },
 });
 writeJson("integrations/codex/.mcp.json", { "dsh-headless": MCP_SERVER });
-copySkill("codex");
+copySkills("codex");
 copyLogo("codex");
 
 // --- marketplaces -----------------------------------------------------------
@@ -171,3 +176,4 @@ writeJson(".cursor-plugin/marketplace.json", {
 });
 
 console.log(`integrations built for ${meta.name}@${meta.version}`);
+

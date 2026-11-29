@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- New `staged-parallel-plan` skill: contract-first staged plans, dependency
+  audits, parallel subagent execution, and explicit re-splitting of long tasks.
+  Copied into every plugin face by `npm run integrations:build`.
+
 ## 0.2.1 - 2026-11-29
 
 - Explicit API-key onboarding: new `dsh_auth` MCP tool and

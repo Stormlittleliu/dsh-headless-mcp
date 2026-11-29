@@ -65,6 +65,12 @@ provide the key. Set `DSH_HEADLESS_PROFILE` to use a non-default profile.
 - Portable Agent Plugins: use `integrations/agent-plugins`.
 - Any MCP client: use the `mcpServers` config above.
 
+## Skills
+
+- `plan-exec` - planner/executor handoff to a headless DSH session.
+- `staged-parallel-plan` - staged modular plans, dependency audits, and
+  contract-first parallel subagent execution.
+
 ## CLI
 
 ```bash

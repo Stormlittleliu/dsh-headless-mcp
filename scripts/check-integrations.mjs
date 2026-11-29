@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -118,11 +118,18 @@ for (const plugin of cursorMarket.plugins) checkPath(plugin.source, "cursor mark
 // npm package should ship the generated faces
 assert.ok(pkg.files.some((entry) => entry === "integrations/"), "package.json files must include integrations/");
 
-// Every face must carry the same skill content as the source skill.
-const sourceSkill = readFileSync(path.join(root, "skills/plan-exec/SKILL.md"), "utf8");
+// Every face must carry the same skill content as each source skill.
+const skillNames = readdirSync(path.join(root, "skills"), { withFileTypes: true })
+  .filter((entry) => entry.isDirectory())
+  .map((entry) => entry.name)
+  .filter((name) => existsSync(path.join(root, "skills", name, "SKILL.md")));
+assert.ok(skillNames.length > 0, "no source skills found");
 for (const face of ["agent-plugins", "cursor", "claude", "codex"]) {
-  const copied = readFileSync(path.join(root, "integrations", face, "skills/plan-exec/SKILL.md"), "utf8");
-  assert.equal(copied, sourceSkill, `${face}: stale skill copy; run npm run integrations:build`);
+  for (const skillName of skillNames) {
+    const sourceSkill = readFileSync(path.join(root, "skills", skillName, "SKILL.md"), "utf8");
+    const copied = readFileSync(path.join(root, "integrations", face, "skills", skillName, "SKILL.md"), "utf8");
+    assert.equal(copied, sourceSkill, `${face}/${skillName}: stale skill copy; run npm run integrations:build`);
+  }
 }
 
 console.log(`integrations ok: 4 plugin faces + 1 VS Code extension + 3 marketplaces @ ${version}`);
