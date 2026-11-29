@@ -32,7 +32,10 @@ No install needed for MCP clients:
 Requirements: Node >= 22.19 for the bridge; the automatic npm DSH bootstrap needs
 Node >= 24.9. No manual DSH install is required: a local `dsh` is used when present,
 otherwise the pinned `@deepseek-ai/dsh` runtime is fetched once through npm.
-`DEEPSEEK_API_KEY` or DSH credentials are still required.
+A user-supplied `DEEPSEEK_API_KEY` (or `refs.DEEPSEEK_API_KEY` in
+`~/.dsh/.credentials.yaml`) is required; this package never bundles one. Missing-key
+tool calls return `needs_api_key: true`; the agent should call `dsh_auth` and ask the
+user to provide a key.
 
 ## Tools
 
@@ -42,6 +45,7 @@ otherwise the pinned `@deepseek-ai/dsh` runtime is fetched once through npm.
 - `dsh_sessions` - list persisted headless sessions.
 - `dsh_transcript` - read what the executor did.
 - `dsh_usage` - query the local usage ledger.
+- `dsh_auth` - check/explain DeepSeek API key setup; never returns the key.
 - `dsh_runtime` - report the backend or bootstrap the pinned DSH runtime.
 - `dsh_doctor` - check environment.
 

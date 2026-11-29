@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdtempSync, readFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -42,6 +42,7 @@ test("MCP server lists tools, executes with mock DSH, writes the ledger, and rep
     const tools = await client.listTools();
     const names = tools.tools.map((tool) => tool.name).sort();
     assert.deepEqual(names, [
+      "dsh_auth",
       "dsh_doctor",
       "dsh_execute",
       "dsh_run_plan",
@@ -58,6 +59,11 @@ test("MCP server lists tools, executes with mock DSH, writes the ledger, and rep
     const runtime = parse(await client.callTool({ name: "dsh_runtime", arguments: { action: "status" } }));
     assert.equal(runtime.backend, "local");
     assert.equal(runtime.pinnedDshVersion, "0.2.2-rc.5");
+
+    const auth = parse(await client.callTool({ name: "dsh_auth", arguments: {} }));
+    assert.equal(auth.ok, true);
+    assert.equal(auth.needs_api_key, false);
+    assert.equal(auth.source, "env:DEEPSEEK_API_KEY");
 
     const executed = parse(
       await client.callTool({
@@ -89,5 +95,48 @@ test("MCP server lists tools, executes with mock DSH, writes the ledger, and rep
     assert.match(transcript.markdown, /MOCK-OK/);
   } finally {
     await client.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("missing API key is reported explicitly to the agent", { timeout: 30000 }, async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "dsh-headless-mcp-noauth-"));
+  const env = {
+    ...process.env,
+    DSH_CLI: mockCli,
+    DEEPSEEK_API_KEY: "",
+    DSH_HOME: path.join(root, "dsh"),
+    DSH_HEADLESS_HOME: path.join(root, "home"),
+    DSH_HEADLESS_RUNS: path.join(root, "runs"),
+    DSH_HEADLESS_LEDGER: path.join(root, "ledger.jsonl"),
+    DSH_HEADLESS_TEST: "1",
+  };
+  const transport = new StdioClientTransport({
+    command: process.execPath,
+    args: [server],
+    env,
+    stderr: "ignore",
+  });
+  const client = new Client({ name: "noauth-client", version: "1.0.0" });
+  await client.connect(transport);
+  try {
+    const auth = parse(await client.callTool({ name: "dsh_auth", arguments: {} }));
+    assert.equal(auth.ok, false);
+    assert.equal(auth.needs_api_key, true);
+    assert.ok(auth.setup.env_powershell.includes("DEEPSEEK_API_KEY"));
+
+    const executed = await client.callTool({
+      name: "dsh_execute",
+      arguments: { task: "x", cwd: here, permission: "read-only", timeout_sec: 30 },
+    });
+    assert.equal(executed.isError, true);
+    const payload = parse(executed);
+    assert.equal(payload.ok, false);
+    assert.equal(payload.code, "MISSING_API_KEY");
+    assert.equal(payload.needs_api_key, true);
+    assert.match(payload.next_action, /dsh_auth/);
+  } finally {
+    await client.close();
+    rmSync(root, { recursive: true, force: true });
   }
 });

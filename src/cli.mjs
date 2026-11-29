@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { VERSION, doctor, runHeadless, runPlan, scout } from "./core.mjs";
+import { VERSION, apiKeyStatus, doctor, runHeadless, runPlan, scout } from "./core.mjs";
 import { bootstrapRuntime, runtimeStatus } from "./runtime.mjs";
 import { ledgerInfo, readLedger, recordAndAppend, summarize } from "./ledger.mjs";
 import {
@@ -46,6 +46,26 @@ function readTask(flags) {
   throw new Error("Pass --task or --task-file.");
 }
 
+function printAuthStatus(status) {
+  console.log(`DeepSeek API key: ${status.configured ? `configured (${status.source})` : "MISSING"}`);
+  for (const item of status.checked) {
+    if (item.source === "env") {
+      console.log(`  - env ${item.name}: ${item.present ? "present" : "not set"}`);
+    } else {
+      console.log(`  - file ${item.path}: ${item.present ? "present" : "not found"}`);
+    }
+  }
+  if (!status.configured) {
+    console.log("\nThis package does not bundle an API key. Provide one in any of these ways:");
+    console.log(`  PowerShell: ${status.setup.env_powershell}`);
+    console.log(`  Bash:       ${status.setup.env_posix}`);
+    console.log(`  MCP config: ${status.setup.mcp_env}`);
+    console.log(`  DSH file:   ${status.setup.credentials_file}`);
+    for (const line of status.setup.credentials_yaml.split("\n")) console.log(`              ${line}`);
+    console.log(`\nVerify with: ${status.setup.verify}`);
+  }
+}
+
 function usage() {
   return `dsh-headless ${VERSION}
 
@@ -53,6 +73,7 @@ Headless DeepSeek Harness executor for MCP agents and scripts.
 
 Usage:
   dsh-headless doctor [--json]
+  dsh-headless auth [status] [--json]
   dsh-headless execute --task <text> | --task-file <file> [--cwd <dir>] [--permission <preset>]
                        [--session-id <id>] [--timeout-sec <n>] [--json]
   dsh-headless run-plan --plan-file <plan.json> [--cwd <dir>] [--verify <command>]
@@ -128,6 +149,13 @@ async function main() {
     return status.backend === "unavailable" ? 1 : 0;
   }
 
+  if (command === "auth") {
+    const status = apiKeyStatus();
+    if (asJson) console.log(JSON.stringify(status, null, 2));
+    else printAuthStatus(status);
+    return status.ok ? 0 : 1;
+  }
+
   if (command === "doctor") {
     const report = { ...doctor({ dshCli: flags["dsh-cli"] }), ledger: ledgerInfo() };
     if (asJson) {
@@ -137,6 +165,10 @@ async function main() {
       for (const [name, check] of Object.entries(report.checks)) {
         const value = check.value && typeof check.value === "object" ? JSON.stringify(check.value) : check.value ?? "";
         console.log(`  ${check.ok ? "ok  " : "FAIL"} ${name}${check.ok ? ` ${value}` : ` ERROR: ${check.error}`}`);
+        if (!check.ok && check.needs_api_key && check.setup) {
+          console.log(`       fix: ${check.setup.env_powershell}`);
+          console.log(`       or:  ${check.setup.credentials_file} (refs.DEEPSEEK_API_KEY)`);
+        }
       }
       console.log(`  ledger ${report.ledger.path} (${report.ledger.bytes} bytes)`);
       console.log(report.ok ? "doctor: all checks passed" : "doctor: something is missing");
@@ -308,5 +340,14 @@ main()
   })
   .catch((error) => {
     console.error(`dsh-headless: ${error.message}`);
+    if (error.code === "MISSING_API_KEY" && error.auth?.setup) {
+      console.error("\nProvide a DeepSeek API key, then retry:");
+      console.error(`  PowerShell: ${error.auth.setup.env_powershell}`);
+      console.error(`  Bash:       ${error.auth.setup.env_posix}`);
+      console.error(`  MCP config: ${error.auth.setup.mcp_env}`);
+      console.error(`  DSH file:   ${error.auth.setup.credentials_file}`);
+      for (const line of error.auth.setup.credentials_yaml.split("\n")) console.error(`              ${line}`);
+      console.error(`\nVerify with: ${error.auth.setup.verify}`);
+    }
     process.exitCode = 1;
   });

@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { resolveDshBackend, runtimeStatus } from "./runtime.mjs";
+import { authStatus, missingApiKeyError, resolveDeepSeekKey } from "./auth.mjs";
 
 export const VERSION = "0.2.0";
 
@@ -29,17 +30,14 @@ export function defaultRunsDir() {
   return process.env.DSH_HEADLESS_RUNS || path.join(headlessHome(), "runs");
 }
 
+export function apiKeyStatus() {
+  return authStatus({ home: dshHome() });
+}
+
 export function readDeepSeekKey() {
-  if (process.env.DEEPSEEK_API_KEY) return process.env.DEEPSEEK_API_KEY;
-  const credentials = path.join(dshHome(), ".credentials.yaml");
-  if (existsSync(credentials)) {
-    const text = readFileSync(credentials, "utf8");
-    const match = text.match(/DEEPSEEK_API_KEY:\s*(\S+)/);
-    if (match) return match[1];
-  }
-  throw new Error(
-    "No DeepSeek API key. Export DEEPSEEK_API_KEY or add refs.DEEPSEEK_API_KEY to $DSH_HOME/.credentials.yaml.",
-  );
+  const resolved = resolveDeepSeekKey({ home: dshHome() });
+  if (!resolved.key) throw missingApiKeyError(apiKeyStatus());
+  return resolved.key;
 }
 
 function stamp() {
@@ -350,12 +348,17 @@ export function doctor(options = {}) {
     report.ok = false;
     report.checks.dshCli = { ok: false, error: status.localError || "no local dsh and bootstrap unavailable" };
   }
-  try {
-    readDeepSeekKey();
-    report.checks.deepseekKey = { ok: true };
-  } catch (error) {
+  const keyStatus = apiKeyStatus();
+  if (keyStatus.ok) {
+    report.checks.deepseekKey = { ok: true, value: { source: keyStatus.source } };
+  } else {
     report.ok = false;
-    report.checks.deepseekKey = { ok: false, error: error.message };
+    report.checks.deepseekKey = {
+      ok: false,
+      needs_api_key: true,
+      error: keyStatus.message,
+      setup: keyStatus.setup,
+    };
   }
   report.checks.runsDir = { ok: true, value: defaultRunsDir() };
   report.checks.ledger = {

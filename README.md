@@ -150,6 +150,7 @@ another ecosystem.
 | `dsh_sessions` | List persisted headless DSH sessions. |
 | `dsh_transcript` | Render a session or run directory as readable markdown. |
 | `dsh_usage` | Query the local usage ledger (by agent, tool, day). |
+| `dsh_auth` | Explain/check DeepSeek API key setup; never returns the key. |
 | `dsh_runtime` | Report the DSH backend or bootstrap the pinned runtime. |
 | `dsh_doctor` | Check `dsh`, credentials, permissions, proxy, ledger. |
 
@@ -230,13 +231,47 @@ an open JSON Schema so other DSH tools can emit compatible events.
 The server resolves the backend in this order: `--dsh-cli` / `DSH_CLI` -> common
 install paths -> `dsh` on `PATH` -> pinned npm bootstrap.
 
+## API key
+
+This package **does not bundle a DeepSeek API key**. Before the first executor
+call, the user must provide one. If it is missing, `dsh_execute`,
+`dsh_run_plan`, and `dsh_scout` return `needs_api_key: true` with setup steps, and
+the agent should call `dsh_auth` and ask the user.
+
+Provide the key using the normal environment/credential conventions:
+
+1. **Recommended: DSH credentials file** (already written by DSH login):
+   `~/.dsh/.credentials.yaml` with `refs.DEEPSEEK_API_KEY: sk-...`. No key in MCP
+   config, no key in shell history.
+2. **Environment variable**:
+   ```powershell
+   $env:DEEPSEEK_API_KEY = "sk-..."
+   ```
+   or on Linux/macOS: `export DEEPSEEK_API_KEY="sk-..."`.
+3. **MCP client env** (when the client does not inherit the shell):
+   ```json
+   "env": { "DEEPSEEK_API_KEY": "sk-..." }
+   ```
+   Codex uses `[mcp_servers.dsh_headless.env]`; VS Code can use the
+   `dshHeadless.env` setting.
+
+Check without sending a key anywhere:
+
+```powershell
+npx -y -p dsh-headless-mcp dsh-headless auth status
+```
+
+The key is injected only into the DSH child process; it is never logged, written
+to the ledger, or returned by `dsh_auth`. See [docs/api-key.md](docs/api-key.md)
+for per-client examples.
+
 ## Configuration
 
 | Environment variable | Default | Meaning |
 |---|---|---|
 | `DSH_CLI` | auto | Path to `dsh`/`dsh.cmd` |
 | `DSH_HOME` | `~/.dsh` | DSH home (credentials, sessions) |
-| `DEEPSEEK_API_KEY` | from DSH credentials | DeepSeek API key |
+| `DEEPSEEK_API_KEY` | from DSH credentials | DeepSeek API key; see [API key](#api-key) |
 | `DSH_HEADLESS_HOME` | `~/.dsh-headless` | Runs and ledger root |
 | `DSH_HEADLESS_RUNS` | `$DSH_HEADLESS_HOME/runs` | Per-run logs |
 | `DSH_HEADLESS_LEDGER` | `$DSH_HEADLESS_HOME/ledger.jsonl` | Usage ledger |

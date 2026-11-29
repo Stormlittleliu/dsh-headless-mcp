@@ -3,6 +3,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { z } from "zod";
 import path from "node:path";
 import { VERSION, doctor, runHeadless, runPlan, scout } from "./core.mjs";
+import { authStatus } from "./auth.mjs";
 import { bootstrapRuntime, runtimeStatus } from "./runtime.mjs";
 import { ledgerInfo, readLedger, recordAndAppend, summarize } from "./ledger.mjs";
 import {
@@ -23,7 +24,8 @@ const server = new McpServer(
       "Call dsh_execute to delegate one self-contained coding task, dsh_run_plan to execute a structured plan and its acceptance command, " +
       "and dsh_scout to gather a bounded repository context pack before planning. " +
       "dsh_sessions and dsh_transcript inspect what the executor did; dsh_usage reports how different agents have used DSH. " +
-      "If no local dsh CLI exists, dsh_runtime bootstrap can fetch the pinned DSH runtime through npm.",
+      "If no local dsh CLI exists, dsh_runtime bootstrap can fetch the pinned DSH runtime through npm. " +
+      "This package never bundles a DeepSeek API key: if dsh_execute/dsh_run_plan/dsh_scout reports needs_api_key, call dsh_auth and ask the user to provide DEEPSEEK_API_KEY, then retry.",
   },
 );
 
@@ -54,7 +56,17 @@ function asText(payload) {
 }
 
 function asError(error) {
-  return { content: [{ type: "text", text: `dsh-headless-mcp error: ${error.message}` }], isError: true };
+  const payload = {
+    ok: false,
+    error: error.message,
+    code: error.code || "ERROR",
+  };
+  if (error.code === "MISSING_API_KEY") {
+    payload.needs_api_key = true;
+    payload.next_action = "Call dsh_auth, ask the user for their DeepSeek API key, configure it, then retry.";
+    payload.setup = error.auth?.setup;
+  }
+  return { content: [{ type: "text", text: JSON.stringify(payload, null, 2) }], isError: true };
 }
 
 function clientIdentity() {
@@ -339,6 +351,17 @@ server.registerTool(
 );
 
 server.registerTool(
+  "dsh_auth",
+  {
+    title: "Check or explain DeepSeek API key setup",
+    description:
+      "Call this first when an executor tool reports needs_api_key. Reports whether DEEPSEEK_API_KEY (environment or MCP client env) or ~/.dsh/.credentials.yaml is configured, without returning the key, and returns exact setup instructions for the user.",
+    inputSchema: {},
+  },
+  async () => asText(authStatus()),
+);
+
+server.registerTool(
   "dsh_doctor",
   {
     title: "Check the DSH executor bridge",
@@ -357,6 +380,13 @@ server.registerTool(
 
 const transport = new StdioServerTransport();
 await server.connect(transport);
+const initialAuth = authStatus();
+if (!initialAuth.ok) {
+  log(
+    "WARNING: no DeepSeek API key found. This server does not bundle one. " +
+      "Ask the user for DEEPSEEK_API_KEY or configure ~/.dsh/.credentials.yaml; call dsh_auth for setup steps.",
+  );
+}
 log(`v${VERSION} ready`);
 
 process.on("uncaughtException", (error) => log("uncaught exception:", error));

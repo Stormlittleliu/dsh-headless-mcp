@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Explicit API-key onboarding: new `dsh_auth` MCP tool and
+  `dsh-headless auth status` CLI; missing-key errors now return
+  `needs_api_key: true` with environment/credentials/MCP setup steps, and the MCP
+  server prints a startup warning. See `docs/api-key.md`.
 - VS Code extension face (`integrations/vscode`): MCP server definition provider,
   three command-palette commands, settings, VSIX packaging and validation.
 

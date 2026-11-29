@@ -107,6 +107,7 @@ npm run integrations:check
 | `dsh_sessions` | 列出持久化的 headless 会话 |
 | `dsh_transcript` | 把会话/运行渲染成可读 markdown |
 | `dsh_usage` | 查询本地 usage ledger（按 agent/tool/day） |
+| `dsh_auth` | 检查/说明 DeepSeek API Key 配置，不返回 Key 本身 |
 | `dsh_runtime` | 查看 DSH 后端或 bootstrap 钉住版本的运行时 |
 | `dsh_doctor` | 检查 dsh、凭据、权限、代理、ledger |
 
@@ -179,13 +180,40 @@ npx -y --package=dsh-headless-mcp dsh-headless usage events --limit 20
 解析顺序：`--dsh-cli` / `DSH_CLI` → 常见安装路径 → PATH 上的 `dsh` → 固定版本的
 npm bootstrap。
 
+## API Key
+
+本包**不内置 DeepSeek API Key**。第一次执行前必须由用户提供；缺失时
+`dsh_execute` / `dsh_run_plan` / `dsh_scout` 会返回 `needs_api_key: true` 和配置步骤，
+agent 应调用 `dsh_auth` 并提示用户。服务启动时也会在 stderr 打印一行明确警告。
+
+推荐顺序：
+
+1. **DSH 凭据文件（推荐）**：`~/.dsh/.credentials.yaml` 里的
+   `refs.DEEPSEEK_API_KEY: sk-...`，不需要把 Key 写进 MCP 配置。
+2. **环境变量**：
+   ```powershell
+   $env:DEEPSEEK_API_KEY = "sk-..."
+   ```
+   Linux/macOS：`export DEEPSEEK_API_KEY="sk-..."`。
+3. **MCP 客户端 env**：Codex 用 `[mcp_servers.dsh_headless.env]`；
+   VS Code 可用 `dshHeadless.env` 设置。
+
+检查：
+
+```powershell
+npx -y -p dsh-headless-mcp dsh-headless auth status
+```
+
+Key 只会注入 DSH 子进程，不写日志、不写 ledger、不会被 `dsh_auth` 返回。
+各客户端示例见 [docs/api-key.md](docs/api-key.md)。
+
 ## 配置
 
 | 环境变量 | 默认 | 含义 |
 |---|---|---|
 | `DSH_CLI` | 自动 | `dsh`/`dsh.cmd` 路径 |
 | `DSH_HOME` | `~/.dsh` | DSH home（凭据、会话） |
-| `DEEPSEEK_API_KEY` | 从 DSH 凭据读取 | DeepSeek API Key |
+| `DEEPSEEK_API_KEY` | 从 DSH 凭据读取 | DeepSeek API Key，见 [API Key](#api-key) |
 | `DSH_HEADLESS_HOME` | `~/.dsh-headless` | runs 与 ledger 根目录 |
 | `DSH_HEADLESS_RUNS` | `$DSH_HEADLESS_HOME/runs` | 每次运行的日志 |
 | `DSH_HEADLESS_LEDGER` | `$DSH_HEADLESS_HOME/ledger.jsonl` | usage ledger |
