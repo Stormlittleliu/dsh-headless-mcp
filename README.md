@@ -16,8 +16,9 @@ No DSH desktop, no web host, no plugin install - just Node and a model provider 
 > Community project, not an official DeepSeek Harness product. It uses DSH's public
 > headless profile; the agent, tools, skills, and permissions are DSH's, not reimplemented here.
 > Runtime strategy (self-build / prebuilt / embedded fallback):
-> [RUNTIME-STRATEGY.md](RUNTIME-STRATEGY.md). Staged execution plan:
-> [EXECUTION-PLAN.md](EXECUTION-PLAN.md).
+> [RUNTIME-STRATEGY.md](https://github.com/Stormlittleliu/dsh-headless-mcp/blob/main/RUNTIME-STRATEGY.md).
+> Staged execution plan:
+> [EXECUTION-PLAN.md](https://github.com/Stormlittleliu/dsh-headless-mcp/blob/main/EXECUTION-PLAN.md).
 
 ## Why this exists
 
@@ -99,7 +100,7 @@ Install the extension from `integrations/vscode`:
 ```powershell
 cd integrations/vscode
 npx --yes @vscode/vsce package --no-dependencies
-code --install-extension dsh-headless-mcp-0.2.1.vsix
+code --install-extension dsh-headless-mcp-0.2.2.vsix
 ```
 
 It registers the `dsh-headless` MCP server with VS Code's MCP provider API and adds

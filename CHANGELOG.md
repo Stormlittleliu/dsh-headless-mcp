@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.2 - 2026-11-30
 
 - New `staged-parallel-plan` skill: contract-first staged plans, dependency
   audits, parallel subagent execution, and explicit re-splitting of long tasks.

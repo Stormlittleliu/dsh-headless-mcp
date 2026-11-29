@@ -16,7 +16,10 @@ DSH 运行时自动解析：有本地 `dsh` 就用本地，否则通过 `npm exe
 
 > 社区项目，非 DeepSeek 官方产品。它使用 DSH 公开的 headless profile；
 > agent、工具、技能、权限都由 DSH 提供，这里不重复实现。
-> 运行时策略（自构建 / 预构建 / 内嵌回退）：[RUNTIME-STRATEGY.md](RUNTIME-STRATEGY.md)。
+> 运行时策略（自构建 / 预构建 / 内嵌回退）：
+> [RUNTIME-STRATEGY.md](https://github.com/Stormlittleliu/dsh-headless-mcp/blob/main/RUNTIME-STRATEGY.md)。
+> 阶段化执行计划：
+> [EXECUTION-PLAN.md](https://github.com/Stormlittleliu/dsh-headless-mcp/blob/main/EXECUTION-PLAN.md)。
 
 ## 为什么需要它
 

@@ -25,7 +25,7 @@
 [CmdletBinding()]
 param(
   [string]$Token,
-  [string]$Version = '0.2.1'
+  [string]$Version = '0.2.2'
 )
 
 $ErrorActionPreference = 'Continue'

@@ -2,7 +2,7 @@
   "name": "dsh-headless-mcp",
   "displayName": "DSH Headless Executor",
   "description": "Delegate coding tasks to DeepSeek Harness (DSH) headless sessions from Copilot Chat, the command palette, or any MCP client.",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "publisher": "stormlittleliu",
   "license": "MIT",
   "engines": {

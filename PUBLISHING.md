@@ -1,5 +1,28 @@
 # Publishing checklist
 
+## 0.2.2 release prep (2026-11-30)
+
+Ready to publish:
+
+- version `0.2.2` in `package.json`, `package-lock.json`, `src/core.mjs`, and
+  `integrations/vscode/package.json`;
+- `staged-parallel-plan` skill copied into all four plugin faces;
+- `integrations:check` validates every skill copy;
+- release notes: `docs/release-0.2.2.md`;
+- artifacts staged under `release/` (not committed).
+
+Publish commands:
+
+```powershell
+cd E:\dsh\dsh-headless-mcp
+npm publish --access public
+git tag v0.2.2
+git push origin main v0.2.2
+```
+
+Then create the GitHub Release for `v0.2.2` with the VSIX and tarball. VS Code
+Marketplace still needs the publisher/PAT.
+
 ## 0.2.1 status (2026-11-29)
 
 Published:

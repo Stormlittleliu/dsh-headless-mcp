@@ -5,7 +5,7 @@ import path from "node:path";
 import { resolveDshBackend, runtimeStatus } from "./runtime.mjs";
 import { authStatus, missingModelCredentialError, resolveModelCredential } from "./auth.mjs";
 
-export const VERSION = "0.2.1";
+export const VERSION = "0.2.2";
 
 const PROMPT_DIR = new URL("./prompts/", import.meta.url);
 const SCHEMA_PATH = new URL("./schemas/plan.schema.json", import.meta.url);
