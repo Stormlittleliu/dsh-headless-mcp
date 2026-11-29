@@ -1,5 +1,30 @@
 # Publishing checklist
 
+## 0.2.1 release prep (2026-11-29)
+
+Code and artifacts are ready:
+
+- version `0.2.1` in `package.json`, `src/core.mjs`, and
+  `integrations/vscode/package.json`;
+- generated faces/marketplaces at `0.2.1`;
+- tests: 49 pass, budget pass, VSIX `dsh-headless-mcp-0.2.1.vsix` packaged;
+- release notes: `docs/release-0.2.1.md`;
+- release tarball staged under `release/` (not committed).
+
+Blocked:
+
+- `npm whoami` currently returns `E401 Unauthorized`; the local npm token/session
+  has expired. Run `npm login` or set a fresh granular token, then:
+
+```powershell
+cd E:\dsh\dsh-headless-mcp
+npm publish --access public
+npm view dsh-headless-mcp@0.2.1 version
+```
+
+After publish, verify with Claude Code against
+`npx -y dsh-headless-mcp@0.2.1` and update `docs/host-validation.md`.
+
 ## 0.2.0 status (2026-11-29)
 
 Published:
@@ -58,7 +83,7 @@ cd $env:TEMP
 npx -y -p dsh-headless-mcp dsh-headless runtime status
 ```
 
-The full `scripts/release-0.2.0.ps1` is safe to rerun; `main` and `v0.2.0` are
+The full `scripts/release.ps1` is safe to rerun; `main` and `v0.2.0` are
 already pushed, so those steps are no-ops.
 
 ## 1. Create the GitHub repository
@@ -114,7 +139,7 @@ npx --yes @vscode/vsce package --no-dependencies
 ```
 
 Release notes for the GitHub/npm release: [`docs/release-0.2.0.md`](docs/release-0.2.0.md).
-The automated path is [`scripts/release-0.2.0.ps1`](scripts/release-0.2.0.ps1).
+The automated path is [`scripts/release.ps1`](scripts/release.ps1).
 
 ## 3. Publish to npm
 

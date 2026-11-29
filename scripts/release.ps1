@@ -13,7 +13,7 @@
 #>
 [CmdletBinding()]
 param(
-  [string]$Version = '0.2.0',
+  [string]$Version = '0.2.1',
   [string]$Remote = 'origin',
   [switch]$SkipTests,
   [switch]$CreateGitHubRelease
@@ -71,7 +71,7 @@ if ($LASTEXITCODE -ne 0) { throw 'npm publish failed' }
 
 if ($CreateGitHubRelease) {
   if (Get-Command gh -ErrorAction SilentlyContinue) {
-    $notes = Join-Path $repoRoot 'docs\release-0.2.0.md'
+    $notes = Join-Path $repoRoot "docs\release-$Version.md"
     gh release create "v$Version" --title "dsh-headless-mcp $Version" --notes-file $notes
   } else {
     Write-Warning 'gh not installed; create the GitHub release manually from docs/release-0.2.0.md'

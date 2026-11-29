@@ -264,7 +264,7 @@ test("package baseline accepts the current manifest and rejects drift", () => {
   assert.equal(pkg.version, BRIDGE_VERSION);
   assert.deepEqual(validatePackageBaseline(pkg), []);
   assert.ok(validatePackageBaseline({ ...pkg, version: "0.1.9" }).length > 0, "below Stage 0 baseline");
-  assert.ok(validatePackageBaseline({ ...pkg, version: "0.2.1" }).length > 0, "must equal src/core.mjs VERSION");
+  assert.ok(validatePackageBaseline({ ...pkg, version: "0.2.2" }).length > 0, "must equal src/core.mjs VERSION");
   assert.ok(validatePackageBaseline({ ...pkg, name: "other-bridge" }).length > 0);
   assert.ok(validatePackageBaseline({ ...pkg, engines: { node: ">=24.0.0" } }).length > 0);
   assert.ok(validatePackageBaseline({ ...pkg, dependencies: { ...pkg.dependencies, "@deepseek-ai/dsh": "^0.2.2" } }).length > 0);

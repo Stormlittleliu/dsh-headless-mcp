@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.1 - 2026-11-29
 
 - Explicit API-key onboarding: new `dsh_auth` MCP tool and
   `dsh-headless auth status` CLI; missing-key errors now return
@@ -14,7 +14,7 @@
   `deepseek-flash`. `DSH_MODEL` / `DSH_PROVIDER` override per process through a
   temporary `agent-default-model` patch.
 - VS Code extension face (`integrations/vscode`): MCP server definition provider,
-  three command-palette commands, settings, VSIX packaging and validation.
+  four command-palette commands, settings, VSIX packaging and validation.
 
 ## 0.2.0 — 2026-11-29
 
