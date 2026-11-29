@@ -7,6 +7,8 @@ Published:
 - npm: **`dsh-headless-mcp@0.2.1`**, `latest`;
   https://www.npmjs.com/package/dsh-headless-mcp
 - GitHub: https://github.com/Stormlittleliu/dsh-headless-mcp; tag `v0.2.1`
+- GitHub Release: https://github.com/Stormlittleliu/dsh-headless-mcp/releases/tag/v0.2.1
+  with `dsh-headless-mcp-0.2.1.vsix` and `dsh-headless-mcp-0.2.1.tgz` assets
 - 49 tests pass; budget pass; 69-file / 75.1 kB package
 - VSIX: `release/dsh-headless-mcp-0.2.1.vsix` (6.44 KB)
 - Release notes: `docs/release-0.2.1.md`
@@ -28,8 +30,6 @@ NPM-021-CLAUDE-OK
 
 Remaining distribution work:
 
-- Create the GitHub Release page for `v0.2.1` (tag already pushed; no `gh`
-  available locally).
 - Publish `integrations/vscode/dsh-headless-mcp-0.2.1.vsix` to the VS Code
   Marketplace after creating the `stormlittleliu` publisher and PAT.
 - Repeat the host matrix for Codex/Cursor/VS Code.
