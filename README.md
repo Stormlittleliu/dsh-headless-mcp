@@ -320,6 +320,8 @@ the server binds no network port in v0.1 (stdio only). See [SECURITY.md](SECURIT
 
 - DSH 0.2.x headless profile.
 - Windows, macOS, Linux.
+- Host validation so far: Claude Code 2.1.300 (MCP tools + real `dsh_execute`).
+  See [docs/host-validation.md](docs/host-validation.md).
 - MCP clients that support stdio servers (Codex, Claude Code, Cursor, VS Code Copilot, custom).
 - No DSH plugin API or private service is used; only the public `dsh` CLI.
 

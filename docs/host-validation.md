@@ -1,0 +1,64 @@
+# Host validation
+
+## Claude Code 2.1.300 (2026-11-29)
+
+Goal: prove that a real Claude Code process can discover and call the
+`dsh-headless` MCP server, including the new auth/model tools and a real
+`dsh_execute` run.
+
+Test setup:
+
+- Claude Code `2.1.300` on Windows.
+- A throw-away project directory with a local `.mcp.json` loaded via
+  `--mcp-config ... --strict-mcp-config`.
+- The MCP server was the current repo (`node E:\dsh\dsh-headless-mcp\bin\mcp.mjs`)
+  rather than npm 0.2.0, because `dsh_auth` / `dsh_models` are still unreleased.
+- No API key in the config; the server read the DeepSeek key from
+  `~/.dsh/.credentials.yaml`.
+- `--dangerously-skip-permissions` was used only for the non-interactive test.
+
+Commands (abridged):
+
+```powershell
+claude -p "Use dsh-headless. Call dsh_models and dsh_auth ..." `
+  --mcp-config .\mcp.json --strict-mcp-config `
+  --allowedTools "mcp__dsh-headless__dsh_models,mcp__dsh-headless__dsh_auth" `
+  --dangerously-skip-permissions --output-format text
+
+claude -p "Call dsh_execute with task: Reply with exactly: CLAUDE-DSH-EXEC-OK ..." `
+  --mcp-config .\mcp.json --strict-mcp-config `
+  --allowedTools "mcp__dsh-headless__dsh_execute" `
+  --dangerously-skip-permissions --output-format text
+```
+
+Observed:
+
+```text
+DEFAULT=deepseek-official/deepseek-flash; AUTH=true
+CLAUDE-DSH-EXEC-OK
+```
+
+Ledger evidence:
+
+```json
+{
+  "ts": "2026-11-29T12:09:37.112Z",
+  "tool": "dsh_execute",
+  "agent": { "name": "claude-code", "version": "2.1.300" },
+  "outcome": "ok",
+  "sessionId": "session-9e98c6a1-a408-4681-baea-b8d5d06f540e"
+}
+```
+
+Notes:
+
+- Claude Code printed `[claude-code:unrecognized_model] {"model":"deepseek-flash[1m]"}` at startup. This is Claude Code's own model-routing warning, not an MCP or DSH failure; tool calls and execution succeeded.
+- `dsh_models` reported the stock headless default `deepseek-official / deepseek-flash`.
+- `dsh_auth` reported configured, sourced from the local DSH credentials file.
+- The MCP server recorded the execution under client identity `claude-code 2.1.300`.
+
+Remaining validation:
+
+- Repeat against published `dsh-headless-mcp@0.2.1` and the installed plugin/marketplace path.
+- Codex, Cursor, and the VS Code extension with the same three checks:
+  `dsh_models`, `dsh_auth`, one read-only `dsh_execute`.

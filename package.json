@@ -46,6 +46,7 @@
     "docs/api-key.md",
     "docs/contracts/",
     "docs/hardening.md",
+    "docs/host-validation.md",
     "docs/ledger.md",
     "docs/ledger-event.schema.json",
     "docs/release-0.2.0.md",
