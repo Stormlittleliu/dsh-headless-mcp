@@ -32,7 +32,8 @@ Remaining distribution work:
 
 - Publish `integrations/vscode/dsh-headless-mcp-0.2.1.vsix` to the VS Code
   Marketplace after creating the `stormlittleliu` publisher and PAT.
-- Repeat the host matrix for Codex/Cursor/VS Code.
+- Cursor/VS Code editor surfaces are deferred; Codex CLI and Claude Code are
+  validated against npm 0.2.1.
 
 ## 0.2.0 status (2026-11-29)
 

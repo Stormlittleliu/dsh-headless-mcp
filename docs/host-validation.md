@@ -88,11 +88,53 @@ Ledger:
 }
 ```
 
-This is the release-path validation: Claude Code → npx npm package → MCP → DSH →
+This is the release-path validation: Claude Code -> npx npm package -> MCP -> DSH -> DeepSeek -> ledger.
 DeepSeek → ledger.
 
-Remaining validation:
 
-- Codex, Cursor, and the VS Code extension with the same three checks:
-  `dsh_models`, `dsh_auth`, one read-only `dsh_execute`.
+## Codex CLI 0.167.0 against npm 0.2.1 (2026-11-30)
+
+Tested the local command-line Codex against the published package:
+
+```toml
+# isolated CODEX_HOME/config.toml
+[mcp_servers.dsh_headless]
+command = "npx"
+args = ["-y", "dsh-headless-mcp@0.2.1"]
+startup_timeout_sec = 60
+tool_timeout_sec = 600
+default_tools_approval_mode = "approve"
+```
+
+A temporary `CODEX_HOME` was used so the user's Codex config was untouched; the
+existing `auth.json` was copied in for authentication.
+
+Observed tool calls:
+
+```text
+dsh_auth   -> configured, source ...\.dsh\.credentials.yaml#DEEPSEEK_API_KEY
+dsh_models -> deepseek-official / deepseek-flash
+dsh_execute -> CODEX-DSH-EXEC-OK (read-only, 3s, session-0d20e8eb-...)
+```
+
+Codex emitted transport reconnect warnings (`Reconnecting... request timed out`)
+before falling back to HTTPS; the MCP calls and DSH execution still completed
+successfully.
+
+Ledger:
+
+```json
+{
+  "ts": "2026-11-29T17:56:43.406Z",
+  "tool": "dsh_execute",
+  "agent": { "name": "codex-mcp-client", "version": "0.167.0" },
+  "outcome": "ok",
+  "sessionId": "session-0d20e8eb-b604-41b6-a737-3edd70178bbe"
+}
+```
+
+## Remaining validation
+
+- Cursor and VS Code are editor surfaces, not standalone agent harnesses; they are
+  deferred until the agent-host paths are settled.
 - VS Code Marketplace install path (the VSIX package itself is validated locally).
