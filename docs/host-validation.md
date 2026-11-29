@@ -57,8 +57,42 @@ Notes:
 - `dsh_auth` reported configured, sourced from the local DSH credentials file.
 - The MCP server recorded the execution under client identity `claude-code 2.1.300`.
 
+## Claude Code 2.1.300 against npm 0.2.1 (2026-11-29)
+
+Repeated after `0.2.1` was published, using the published package rather than the
+local checkout:
+
+```json
+{
+  "command": "npx",
+  "args": ["-y", "dsh-headless-mcp@0.2.1"]
+}
+```
+
+Observed:
+
+```text
+DEFAULT=deepseek-official/deepseek-flash; AUTH=true; AUTH_SOURCE=file:C:\Users\...\.dsh\.credentials.yaml#DEEPSEEK_API_KEY
+NPM-021-CLAUDE-OK
+```
+
+Ledger:
+
+```json
+{
+  "ts": "2026-11-29T13:48:31.709Z",
+  "tool": "dsh_execute",
+  "agent": { "name": "claude-code", "version": "2.1.300" },
+  "outcome": "ok",
+  "sessionId": "session-1ac22dd9-41d3-494f-8f48-8a8d5465f670"
+}
+```
+
+This is the release-path validation: Claude Code → npx npm package → MCP → DSH →
+DeepSeek → ledger.
+
 Remaining validation:
 
-- Repeat against published `dsh-headless-mcp@0.2.1` and the installed plugin/marketplace path.
 - Codex, Cursor, and the VS Code extension with the same three checks:
   `dsh_models`, `dsh_auth`, one read-only `dsh_execute`.
+- VS Code Marketplace install path (the VSIX package itself is validated locally).

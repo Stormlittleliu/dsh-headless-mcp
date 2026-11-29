@@ -1,29 +1,38 @@
 # Publishing checklist
 
-## 0.2.1 release prep (2026-11-29)
+## 0.2.1 status (2026-11-29)
 
-Code and artifacts are ready:
+Published:
 
-- version `0.2.1` in `package.json`, `src/core.mjs`, and
-  `integrations/vscode/package.json`;
-- generated faces/marketplaces at `0.2.1`;
-- tests: 49 pass, budget pass, VSIX `dsh-headless-mcp-0.2.1.vsix` packaged;
-- release notes: `docs/release-0.2.1.md`;
-- release tarball staged under `release/` (not committed).
+- npm: **`dsh-headless-mcp@0.2.1`**, `latest`;
+  https://www.npmjs.com/package/dsh-headless-mcp
+- GitHub: https://github.com/Stormlittleliu/dsh-headless-mcp; tag `v0.2.1`
+- 49 tests pass; budget pass; 69-file / 75.1 kB package
+- VSIX: `release/dsh-headless-mcp-0.2.1.vsix` (6.44 KB)
+- Release notes: `docs/release-0.2.1.md`
 
-Blocked:
-
-- `npm whoami` currently returns `E401 Unauthorized`; the local npm token/session
-  has expired. Run `npm login` or set a fresh granular token, then:
+Post-publish verification:
 
 ```powershell
-cd E:\dsh\dsh-headless-mcp
-npm publish --access public
-npm view dsh-headless-mcp@0.2.1 version
+npm view dsh-headless-mcp@0.2.1 version --prefer-online   # 0.2.1
+npx -y -p dsh-headless-mcp@0.2.1 dsh-headless models      # deepseek-official/deepseek-flash
+npx -y -p dsh-headless-mcp@0.2.1 dsh-headless auth status # configured
 ```
 
-After publish, verify with Claude Code against
-`npx -y dsh-headless-mcp@0.2.1` and update `docs/host-validation.md`.
+Claude Code 2.1.300 against `npx -y dsh-headless-mcp@0.2.1`:
+
+```text
+DEFAULT=deepseek-official/deepseek-flash; AUTH=true
+NPM-021-CLAUDE-OK
+```
+
+Remaining distribution work:
+
+- Create the GitHub Release page for `v0.2.1` (tag already pushed; no `gh`
+  available locally).
+- Publish `integrations/vscode/dsh-headless-mcp-0.2.1.vsix` to the VS Code
+  Marketplace after creating the `stormlittleliu` publisher and PAT.
+- Repeat the host matrix for Codex/Cursor/VS Code.
 
 ## 0.2.0 status (2026-11-29)
 
