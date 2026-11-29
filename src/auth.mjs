@@ -24,7 +24,7 @@ export function defaultDshHome(env = process.env) {
 }
 
 export function defaultProfile(env = process.env) {
-  return env.DSH_PROFILE || "headless";
+  return env.DSH_HEADLESS_PROFILE || "headless";
 }
 
 export function credentialsFile(home = defaultDshHome()) {

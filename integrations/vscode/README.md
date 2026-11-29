@@ -15,7 +15,7 @@ The extension is a thin client over [`dsh-headless-mcp`](https://www.npmjs.com/p
 - VS Code **1.102+** (MCP server definition API).
 - Node >= 22.19 for the bridge; the automatic DSH bootstrap needs Node >= 24.9.
 - A model provider credential: `DEEPSEEK_API_KEY` by default, or another provider
-  configured in the DSH profile (`DSH_PROFILE`, default `headless`).
+  configured in the DSH profile (`DSH_HEADLESS_PROFILE`, default `headless`).
   If it is missing, the first executor call returns `needs_api_key: true`; run
   **DSH: Runtime Status** or `dsh-headless auth status` for setup steps.
 
@@ -40,6 +40,7 @@ Command Palette (`Ctrl+Shift+P`):
 - **DSH: Execute Task with DeepSeek**
 - **DSH: Runtime Status**
 - **DSH: Bootstrap Runtime**
+- **DSH: List Models**
 
 For Copilot Chat, open Agent mode and enable the `dsh-headless` MCP server. The
 extension registers it automatically after activation. The tools are the same as

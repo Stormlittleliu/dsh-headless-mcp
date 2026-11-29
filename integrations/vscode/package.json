@@ -48,6 +48,11 @@
         "category": "DSH"
       },
       {
+        "command": "dshHeadless.listModels",
+        "title": "DSH: List Models",
+        "category": "DSH"
+      },
+      {
         "command": "dshHeadless.bootstrapRuntime",
         "title": "DSH: Bootstrap Runtime",
         "category": "DSH"

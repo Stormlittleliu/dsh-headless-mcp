@@ -8,7 +8,11 @@
   server prints a startup warning. See `docs/api-key.md`.
 - Provider-agnostic auth: DSH can use DeepSeek or third-party providers
   (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, custom `apiKeyEnv`, or a configured
-  profile); new `DSH_PROFILE` profile selection and per-provider detection.
+  profile); new `DSH_HEADLESS_PROFILE` selection and per-provider detection.
+- Model discovery/defaults: `dsh_models` MCP tool and `dsh-headless models` CLI
+  read `dsh --dump-config`; stock headless defaults to `deepseek-official` /
+  `deepseek-flash`. `DSH_MODEL` / `DSH_PROVIDER` override per process through a
+  temporary `agent-default-model` patch.
 - VS Code extension face (`integrations/vscode`): MCP server definition provider,
   three command-palette commands, settings, VSIX packaging and validation.
 

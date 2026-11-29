@@ -1,5 +1,13 @@
 import fs from "node:fs";
 
+if (process.argv.includes("--dump-config")) {
+  process.stdout.write(
+    process.env.MOCK_DSH_DUMP_CONFIG ||
+      "- id: agent-default-model\n  config:\n    provider: deepseek-official\n    model: deepseek-flash\n",
+  );
+  process.exit(0);
+}
+
 const task = fs.readFileSync(0, "utf8");
 const mode = process.env.MOCK_DSH_MODE || "ok";
 const sessionId = process.env.MOCK_DSH_SESSION || "session-mock-1234";

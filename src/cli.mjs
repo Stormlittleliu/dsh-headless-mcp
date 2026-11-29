@@ -2,6 +2,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { VERSION, apiKeyStatus, doctor, runHeadless, runPlan, scout } from "./core.mjs";
+import { listModels } from "./models.mjs";
 import { bootstrapRuntime, runtimeStatus } from "./runtime.mjs";
 import { ledgerInfo, readLedger, recordAndAppend, summarize } from "./ledger.mjs";
 import {
@@ -80,6 +81,7 @@ Headless DeepSeek Harness executor for MCP agents and scripts.
 Usage:
   dsh-headless doctor [--json]
   dsh-headless auth [status] [--json]
+  dsh-headless models [--json]
   dsh-headless execute --task <text> | --task-file <file> [--cwd <dir>] [--permission <preset>]
                        [--session-id <id>] [--timeout-sec <n>] [--json]
   dsh-headless run-plan --plan-file <plan.json> [--cwd <dir>] [--verify <command>]
@@ -180,6 +182,21 @@ async function main() {
       console.log(report.ok ? "doctor: all checks passed" : "doctor: something is missing");
     }
     return report.ok ? 0 : 1;
+  }
+
+  if (command === "models") {
+    const report = await listModels({ dshCli: flags["dsh-cli"] ? String(flags["dsh-cli"]) : undefined });
+    if (asJson) {
+      console.log(JSON.stringify(report, null, 2));
+    } else {
+      console.log(`profile: ${report.profile}`);
+      console.log(`default: ${report.default.provider} / ${report.default.model}`);
+      for (const model of report.models) {
+        console.log(`  ${model.id}${model.default ? " (default)" : ""}  [${model.source}]`);
+      }
+      if (report.warning) console.log(`warning: ${report.warning}`);
+    }
+    return 0;
   }
 
   if (command === "execute") {

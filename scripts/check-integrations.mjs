@@ -83,7 +83,7 @@ assert.equal(vscodePkg.main, "./src/extension.js", "vscode: unexpected main entr
 assert.equal(vscodePkg.engines?.vscode, "^1.102.0", "vscode: engine range must support the MCP provider API");
 assert.ok(vscodePkg.publisher, "vscode: publisher missing");
 const vscodeCommands = (vscodePkg.contributes?.commands ?? []).map((entry) => entry.command);
-for (const command of ["dshHeadless.executeTask", "dshHeadless.runtimeStatus", "dshHeadless.bootstrapRuntime"]) {
+for (const command of ["dshHeadless.executeTask", "dshHeadless.runtimeStatus", "dshHeadless.bootstrapRuntime", "dshHeadless.listModels"]) {
   assert.ok(vscodeCommands.includes(command), `vscode: missing command ${command}`);
 }
 const vscodeProviders = (vscodePkg.contributes?.mcpServerDefinitionProviders ?? []).map((entry) => entry.id);

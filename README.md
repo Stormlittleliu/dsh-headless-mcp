@@ -150,6 +150,7 @@ another ecosystem.
 | `dsh_transcript` | Render a session or run directory as readable markdown. |
 | `dsh_usage` | Query the local usage ledger (by agent, tool, day). |
 | `dsh_auth` | Explain/check model provider credential setup; never returns the key. |
+| `dsh_models` | List the active profile's default and configured models. |
 | `dsh_runtime` | Report the DSH backend or bootstrap the pinned runtime. |
 | `dsh_doctor` | Check `dsh`, credentials, permissions, proxy, ledger. |
 
@@ -236,7 +237,7 @@ install paths -> `dsh` on `PATH` -> pinned npm bootstrap.
 This package **does not bundle any model provider key**. DSH itself supports
 DeepSeek plus third-party providers (Anthropic, OpenAI, Moonshot/Kimi, Z.AI/GLM,
 Gemini, and custom OpenAI-compatible/Anthropic/Gemini gateways). The provider and
-model are chosen by the **active DSH profile** (`DSH_PROFILE`, default `headless`);
+model are chosen by the **active DSH profile** (`DSH_HEADLESS_PROFILE`, default `headless`);
 this bridge does not hardcode a model.
 
 Before the first executor call, the user must provide the key for the provider DSH
@@ -259,7 +260,7 @@ Common conventions:
 3. **Custom provider in the DSH profile**: add a provider with
    `apiKeyEnv: YOUR_KEY_ENV` to
    `$DSH_HOME/profiles/<profile>/cordis.patch.yml`, then set that env variable.
-   Use `DSH_PROFILE` if the configured profile is not `headless`.
+   Use `DSH_HEADLESS_PROFILE` if the configured profile is not `headless`.
 4. **MCP client env** when the client does not inherit the shell (Codex
    `[mcp_servers.dsh_headless.env]`, Claude/Cursor `env`, VS Code
    `dshHeadless.env`).
@@ -268,7 +269,14 @@ Check without revealing a key:
 
 ```powershell
 npx -y -p dsh-headless-mcp dsh-headless auth status
+npx -y -p dsh-headless-mcp dsh-headless models
 ```
+
+The stock headless profile defaults to **`deepseek-official` / `deepseek-flash`**.
+`dsh_models` / `dsh-headless models` reads the composed DSH profile and lists the
+default plus any provider models configured in it. To override the model for a run,
+set `DSH_MODEL` (and `DSH_PROVIDER` when it is not `deepseek-official`); the bridge
+passes a temporary `agent-default-model` patch to DSH.
 
 The key is injected only into the DSH child process (the DeepSeek key when present);
 it is never logged, written to the ledger, or returned by `dsh_auth`. See
@@ -280,7 +288,9 @@ it is never logged, written to the ledger, or returned by `dsh_auth`. See
 |---|---|---|
 | `DSH_CLI` | auto | Path to `dsh`/`dsh.cmd` |
 | `DSH_HOME` | `~/.dsh` | DSH home (credentials, sessions) |
-| `DSH_PROFILE` | `headless` | DSH profile whose provider/model config is used |
+| `DSH_HEADLESS_PROFILE` | `headless` | DSH profile whose provider/model config is used |
+| `DSH_MODEL` | DSH default (`deepseek-flash`) | Override the model for one process |
+| `DSH_PROVIDER` | `deepseek-official` when `DSH_MODEL` is set | Provider for `DSH_MODEL` |
 | `DEEPSEEK_API_KEY` | from DSH credentials | DeepSeek credential; see [API key](#api-key) |
 | `DSH_HEADLESS_HOME` | `~/.dsh-headless` | Runs and ledger root |
 | `DSH_HEADLESS_RUNS` | `$DSH_HEADLESS_HOME/runs` | Per-run logs |

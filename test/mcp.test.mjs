@@ -45,6 +45,7 @@ test("MCP server lists tools, executes with mock DSH, writes the ledger, and rep
       "dsh_auth",
       "dsh_doctor",
       "dsh_execute",
+      "dsh_models",
       "dsh_run_plan",
       "dsh_runtime",
       "dsh_scout",
@@ -64,6 +65,11 @@ test("MCP server lists tools, executes with mock DSH, writes the ledger, and rep
     assert.equal(auth.ok, true);
     assert.equal(auth.needs_api_key, false);
     assert.equal(auth.source, "env:DEEPSEEK_API_KEY");
+
+    const models = parse(await client.callTool({ name: "dsh_models", arguments: {} }));
+    assert.equal(models.default.model, "deepseek-flash");
+    assert.equal(models.default.provider, "deepseek-official");
+    assert.ok(models.models.some((model) => model.id === "deepseek-flash"));
 
     const executed = parse(
       await client.callTool({

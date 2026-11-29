@@ -2,7 +2,7 @@
 
 `dsh-headless-mcp` does **not** bundle a model provider key and never asks for one
 automatically. DSH can use DeepSeek or another configured provider; the provider
-and model are selected by the **active DSH profile** (`DSH_PROFILE`, default
+and model are selected by the **active DSH profile** (`DSH_HEADLESS_PROFILE`, default
 `headless`). This bridge does not hardcode a model.
 
 Without a detected credential, the first executor call returns:
@@ -35,6 +35,41 @@ The bridge checks, in order:
    (for account/OAuth providers whose credential the bridge cannot see).
 
 The key is never printed by `dsh_auth`, `dsh_doctor`, the ledger, or transcripts.
+
+## See models and the default
+
+The stock headless profile defaults to provider `deepseek-official` and model
+`deepseek-flash`. List the active profile's default and configured models:
+
+```powershell
+npx -y -p dsh-headless-mcp dsh-headless models
+```
+
+MCP agents can call `dsh_models`. The result includes:
+
+```json
+{
+  "profile": "headless",
+  "default": { "provider": "deepseek-official", "model": "deepseek-flash" },
+  "models": [
+    { "id": "deepseek-flash", "provider": "deepseek-official", "default": true }
+  ]
+}
+```
+
+The model list comes from `dsh --profile <profile> --dump-config`: the
+`agent-default-model` entry and any provider `models` declared in the profile.
+
+To override the model for one process:
+
+```powershell
+$env:DSH_MODEL = "deepseek-flash"
+$env:DSH_PROVIDER = "deepseek-official"   # only needed when not the default provider
+```
+
+The bridge writes a temporary `agent-default-model` patch and passes it to DSH with
+`--patch`; it does not rewrite your profile. Leave both unset to use the profile
+default.
 
 ## Provider examples
 
@@ -100,10 +135,10 @@ Then set `GATEWAY_API_KEY` in the environment or add it under `refs:` in
 If the configured profile is not `headless`, set:
 
 ```powershell
-$env:DSH_PROFILE = "my-profile"
+$env:DSH_HEADLESS_PROFILE = "my-profile"
 ```
 
-The bridge passes `--profile $DSH_PROFILE` to DSH; it does not override the
+The bridge passes `--profile $DSH_HEADLESS_PROFILE` to DSH; it does not override the
 provider or model.
 
 ## MCP client env

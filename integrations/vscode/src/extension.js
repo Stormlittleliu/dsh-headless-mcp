@@ -101,6 +101,9 @@ function activate(context) {
     vscode.commands.registerCommand("dshHeadless.runtimeStatus", () =>
       runCli(["runtime", "status"], "DSH Runtime"),
     ),
+    vscode.commands.registerCommand("dshHeadless.listModels", () =>
+      runCli(["models"], "DSH Models"),
+    ),
     vscode.commands.registerCommand("dshHeadless.bootstrapRuntime", () =>
       runCli(["runtime", "bootstrap"], "DSH Bootstrap"),
     ),

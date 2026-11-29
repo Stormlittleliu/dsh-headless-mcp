@@ -4,6 +4,7 @@ import { z } from "zod";
 import path from "node:path";
 import { VERSION, doctor, runHeadless, runPlan, scout } from "./core.mjs";
 import { authStatus } from "./auth.mjs";
+import { listModels } from "./models.mjs";
 import { bootstrapRuntime, runtimeStatus } from "./runtime.mjs";
 import { ledgerInfo, readLedger, recordAndAppend, summarize } from "./ledger.mjs";
 import {
@@ -26,7 +27,8 @@ const server = new McpServer(
       "dsh_sessions and dsh_transcript inspect what the executor did; dsh_usage reports how different agents have used DSH. " +
       "If no local dsh CLI exists, dsh_runtime bootstrap can fetch the pinned DSH runtime through npm. " +
       "This package never bundles a model provider key: DSH can use DeepSeek or another configured provider. " +
-      "If dsh_execute/dsh_run_plan/dsh_scout reports needs_api_key, call dsh_auth and ask the user to provide the provider key, then retry.",
+      "If dsh_execute/dsh_run_plan/dsh_scout reports needs_api_key, call dsh_auth and ask the user to provide the provider key, then retry. " +
+      "Call dsh_models to see the active profile's default model (stock headless defaults to deepseek-flash) and configured models.",
   },
 );
 
@@ -345,6 +347,23 @@ server.registerTool(
         return asText({ ok: true, version: result.version, plan: result.plan });
       }
       return asText(runtimeStatus());
+    } catch (error) {
+      return asError(error);
+    }
+  },
+);
+
+server.registerTool(
+  "dsh_models",
+  {
+    title: "List DSH models and the default model",
+    description:
+      "List the active DSH profile's default provider/model and configured model ids by reading `dsh --profile <profile> --dump-config`. The stock headless profile defaults to deepseek-flash. Does not need an API key.",
+    inputSchema: {},
+  },
+  async () => {
+    try {
+      return asText(await listModels());
     } catch (error) {
       return asError(error);
     }

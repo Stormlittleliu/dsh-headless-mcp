@@ -109,6 +109,7 @@ npm run integrations:check
 | `dsh_transcript` | 把会话/运行渲染成可读 markdown |
 | `dsh_usage` | 查询本地 usage ledger（按 agent/tool/day） |
 | `dsh_auth` | 检查/说明模型 provider 凭据配置，不返回凭据本身 |
+| `dsh_models` | 查看当前 profile 的默认模型和已配置模型列表 |
 | `dsh_runtime` | 查看 DSH 后端或 bootstrap 钉住版本的运行时 |
 | `dsh_doctor` | 检查 dsh、凭据、权限、代理、ledger |
 
@@ -186,7 +187,7 @@ npm bootstrap。
 
 本包**不内置任何模型 provider 凭据**。DSH 本身支持 DeepSeek、Anthropic、OpenAI、
 Moonshot/Kimi、Z.AI/GLM、Gemini，以及自定义 OpenAI-compatible / Anthropic / Gemini 网关。
-provider 和 model 由 **active DSH profile** 决定（`DSH_PROFILE`，默认 `headless`），
+provider 和 model 由 **active DSH profile** 决定（`DSH_HEADLESS_PROFILE`，默认 `headless`），
 bridge 不硬编码模型。
 
 第一次执行前必须由用户提供对应 provider 的凭据。缺失时
@@ -206,7 +207,7 @@ agent 应调用 `dsh_auth` 并提示用户；服务启动时也会在 stderr 打
 3. **在 DSH profile 中配置自定义 provider**：在
    `$DSH_HOME/profiles/<profile>/cordis.patch.yml` 中给 provider 加
    `apiKeyEnv: YOUR_KEY_ENV`，然后设置该环境变量；profile 不是 `headless` 时用
-   `DSH_PROFILE` 指定。
+   `DSH_HEADLESS_PROFILE` 指定。
 4. **MCP 客户端 env**：Codex 用 `[mcp_servers.dsh_headless.env]`；
    Claude/Cursor 用 `env`；VS Code 用 `dshHeadless.env`。
 
@@ -214,7 +215,13 @@ agent 应调用 `dsh_auth` 并提示用户；服务启动时也会在 stderr 打
 
 ```powershell
 npx -y -p dsh-headless-mcp dsh-headless auth status
+npx -y -p dsh-headless-mcp dsh-headless models
 ```
+
+标准 headless profile 默认是 **`deepseek-official` / `deepseek-flash`**。
+`dsh_models` / `dsh-headless models` 读取组合后的 DSH profile，列出默认模型和已配置的
+provider 模型。可以用 `DSH_MODEL`（非默认 provider 时配合 `DSH_PROVIDER`）为单次运行
+覆盖模型；bridge 会生成临时 `agent-default-model` patch 传给 DSH。
 
 凭据只会注入 DSH 子进程（有 DeepSeek key 时注入 DeepSeek key），不写日志、不写 ledger、
 不会被 `dsh_auth` 返回。各 provider/客户端示例见 [docs/api-key.md](docs/api-key.md)。
@@ -225,7 +232,9 @@ npx -y -p dsh-headless-mcp dsh-headless auth status
 |---|---|---|
 | `DSH_CLI` | 自动 | `dsh`/`dsh.cmd` 路径 |
 | `DSH_HOME` | `~/.dsh` | DSH home（凭据、会话） |
-| `DSH_PROFILE` | `headless` | 使用的 DSH profile（决定 provider/model） |
+| `DSH_HEADLESS_PROFILE` | `headless` | 使用的 DSH profile（决定 provider/model） |
+| `DSH_MODEL` | DSH 默认（`deepseek-flash`） | 为当前进程覆盖模型 |
+| `DSH_PROVIDER` | 设置 `DSH_MODEL` 时默认 `deepseek-official` | `DSH_MODEL` 对应的 provider |
 | `DEEPSEEK_API_KEY` | 从 DSH 凭据读取 | DeepSeek 凭据；见 [API Key](#api-key) |
 | `DSH_HEADLESS_HOME` | `~/.dsh-headless` | runs 与 ledger 根目录 |
 | `DSH_HEADLESS_RUNS` | `$DSH_HEADLESS_HOME/runs` | 每次运行的日志 |

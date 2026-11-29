@@ -23,7 +23,7 @@ export function dshHome() {
 }
 
 export function dshProfile() {
-  return process.env.DSH_PROFILE || "headless";
+  return process.env.DSH_HEADLESS_PROFILE || "headless";
 }
 
 export function headlessHome() {
@@ -100,7 +100,30 @@ export async function runHeadless(options) {
   if (!auth.ok) throw missingModelCredentialError(auth);
   const deepseekKey = readDeepSeekKey();
 
-  const args = [...backend.prefixArgs, "--profile", dshProfile(), "--json", "--permission-mode", permission];
+  const model = String(process.env.DSH_MODEL || "").trim();
+  const provider = String(process.env.DSH_PROVIDER || "deepseek-official").trim();
+  let modelPatch = null;
+  if (model) {
+    if (!/^[A-Za-z0-9._:-]+$/.test(model) || !/^[A-Za-z0-9._:-]+$/.test(provider)) {
+      throw new Error("DSH_MODEL/DSH_PROVIDER may contain only letters, digits, dot, underscore, colon, and dash.");
+    }
+    modelPatch = path.join(runDir, "model-patch.yml");
+    writeFileSync(
+      modelPatch,
+      `- id: agent-default-model\n  config:\n    provider: ${provider}\n    model: ${model}\n`,
+      "utf8",
+    );
+  }
+
+  const args = [
+    ...backend.prefixArgs,
+    "--profile",
+    dshProfile(),
+    ...(modelPatch ? ["--patch", modelPatch] : []),
+    "--json",
+    "--permission-mode",
+    permission,
+  ];
   if (sessionId) args.push("--session-id", sessionId);
   args.push("-");
 
