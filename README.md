@@ -5,9 +5,8 @@
 English | [中文](README.zh.md)
 
 A small MCP server that delegates coding tasks to **DeepSeek Harness (DSH)** headless sessions.
-No DSH desktop, no web host, no plugin install - just Node and a DeepSeek API key.
-The DSH runtime is resolved automatically: a local `dsh` CLI if present, otherwise
-the pinned `@deepseek-ai/dsh` npm package through `npm exec`.
+No DSH desktop, no web host, no plugin install - just Node and a model provider credential
+(DeepSeek by default; DSH can also be configured for Anthropic, OpenAI, or a custom gateway).
 
 [![CI](https://github.com/Stormlittleliu/dsh-headless-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/Stormlittleliu/dsh-headless-mcp/actions/workflows/ci.yml)
 [![npm](https://img.shields.io/npm/v/dsh-headless-mcp.svg)](https://www.npmjs.com/package/dsh-headless-mcp)
@@ -150,7 +149,7 @@ another ecosystem.
 | `dsh_sessions` | List persisted headless DSH sessions. |
 | `dsh_transcript` | Render a session or run directory as readable markdown. |
 | `dsh_usage` | Query the local usage ledger (by agent, tool, day). |
-| `dsh_auth` | Explain/check DeepSeek API key setup; never returns the key. |
+| `dsh_auth` | Explain/check model provider credential setup; never returns the key. |
 | `dsh_runtime` | Report the DSH backend or bootstrap the pinned runtime. |
 | `dsh_doctor` | Check `dsh`, credentials, permissions, proxy, ledger. |
 
@@ -226,44 +225,54 @@ an open JSON Schema so other DSH tools can emit compatible events.
   Node, point `DSH_CLI` at a locally installed DSH instead.
 - No manual DSH install is required: local `dsh` is used when present, otherwise the
   pinned npm runtime is fetched on first use. Set `DSH_CLI` to override.
-- `DEEPSEEK_API_KEY`, or `refs.DEEPSEEK_API_KEY` in `~/.dsh/.credentials.yaml`.
+- A **model provider credential**: DeepSeek by default, or another provider
+  configured in the active DSH profile. See [API key](#api-key).
 
 The server resolves the backend in this order: `--dsh-cli` / `DSH_CLI` -> common
 install paths -> `dsh` on `PATH` -> pinned npm bootstrap.
 
 ## API key
 
-This package **does not bundle a DeepSeek API key**. Before the first executor
-call, the user must provide one. If it is missing, `dsh_execute`,
-`dsh_run_plan`, and `dsh_scout` return `needs_api_key: true` with setup steps, and
-the agent should call `dsh_auth` and ask the user.
+This package **does not bundle any model provider key**. DSH itself supports
+DeepSeek plus third-party providers (Anthropic, OpenAI, Moonshot/Kimi, Z.AI/GLM,
+Gemini, and custom OpenAI-compatible/Anthropic/Gemini gateways). The provider and
+model are chosen by the **active DSH profile** (`DSH_PROFILE`, default `headless`);
+this bridge does not hardcode a model.
 
-Provide the key using the normal environment/credential conventions:
+Before the first executor call, the user must provide the key for the provider DSH
+will use. If none is detected, `dsh_execute`, `dsh_run_plan`, and `dsh_scout` return
+`needs_api_key: true` with setup steps, and the agent should call `dsh_auth` and ask
+the user. The MCP server also prints a one-line warning to stderr.
 
-1. **Recommended: DSH credentials file** (already written by DSH login):
-   `~/.dsh/.credentials.yaml` with `refs.DEEPSEEK_API_KEY: sk-...`. No key in MCP
-   config, no key in shell history.
-2. **Environment variable**:
+Common conventions:
+
+1. **DSH credentials file** (recommended for DeepSeek and saved provider keys):
+   `~/.dsh/.credentials.yaml` with a `refs:` entry, for example
+   `DEEPSEEK_API_KEY: sk-...` or `ANTHROPIC_API_KEY: sk-ant-...`.
+2. **Provider environment variable**:
    ```powershell
-   $env:DEEPSEEK_API_KEY = "sk-..."
+   $env:DEEPSEEK_API_KEY = "sk-..."      # DeepSeek
+   $env:ANTHROPIC_API_KEY = "sk-ant-..." # Anthropic
+   $env:OPENAI_API_KEY = "sk-..."        # OpenAI
    ```
-   or on Linux/macOS: `export DEEPSEEK_API_KEY="sk-..."`.
-3. **MCP client env** (when the client does not inherit the shell):
-   ```json
-   "env": { "DEEPSEEK_API_KEY": "sk-..." }
-   ```
-   Codex uses `[mcp_servers.dsh_headless.env]`; VS Code can use the
-   `dshHeadless.env` setting.
+   Linux/macOS: `export ...`.
+3. **Custom provider in the DSH profile**: add a provider with
+   `apiKeyEnv: YOUR_KEY_ENV` to
+   `$DSH_HOME/profiles/<profile>/cordis.patch.yml`, then set that env variable.
+   Use `DSH_PROFILE` if the configured profile is not `headless`.
+4. **MCP client env** when the client does not inherit the shell (Codex
+   `[mcp_servers.dsh_headless.env]`, Claude/Cursor `env`, VS Code
+   `dshHeadless.env`).
 
-Check without sending a key anywhere:
+Check without revealing a key:
 
 ```powershell
 npx -y -p dsh-headless-mcp dsh-headless auth status
 ```
 
-The key is injected only into the DSH child process; it is never logged, written
-to the ledger, or returned by `dsh_auth`. See [docs/api-key.md](docs/api-key.md)
-for per-client examples.
+The key is injected only into the DSH child process (the DeepSeek key when present);
+it is never logged, written to the ledger, or returned by `dsh_auth`. See
+[docs/api-key.md](docs/api-key.md) for per-provider and per-client examples.
 
 ## Configuration
 
@@ -271,7 +280,8 @@ for per-client examples.
 |---|---|---|
 | `DSH_CLI` | auto | Path to `dsh`/`dsh.cmd` |
 | `DSH_HOME` | `~/.dsh` | DSH home (credentials, sessions) |
-| `DEEPSEEK_API_KEY` | from DSH credentials | DeepSeek API key; see [API key](#api-key) |
+| `DSH_PROFILE` | `headless` | DSH profile whose provider/model config is used |
+| `DEEPSEEK_API_KEY` | from DSH credentials | DeepSeek credential; see [API key](#api-key) |
 | `DSH_HEADLESS_HOME` | `~/.dsh-headless` | Runs and ledger root |
 | `DSH_HEADLESS_RUNS` | `$DSH_HEADLESS_HOME/runs` | Per-run logs |
 | `DSH_HEADLESS_LEDGER` | `$DSH_HEADLESS_HOME/ledger.jsonl` | Usage ledger |
@@ -291,8 +301,10 @@ DSH runs with the permission preset you pass (`workspace-write` by default). The
 executor is an autonomous agent inside that workspace: it can edit files and run
 commands. Do not point it at a workspace you would not let an agent modify.
 
-The server injects `DEEPSEEK_API_KEY` only into the child process, never logs it,
-and binds no network port in v0.1 (stdio only). See [SECURITY.md](SECURITY.md).
+The server injects `DEEPSEEK_API_KEY` only into the child process when a DeepSeek
+credential is present; other provider keys stay in the inherited environment or
+DSH profile. None are logged, written to the ledger, or returned by `dsh_auth`, and
+the server binds no network port in v0.1 (stdio only). See [SECURITY.md](SECURITY.md).
 
 ## Compatibility
 

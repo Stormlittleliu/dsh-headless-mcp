@@ -57,6 +57,17 @@ test("runHeadless collects final message, usage, tools and logs", async () => {
   }
 });
 
+test("runHeadless accepts a third-party provider credential without a DeepSeek key", async () => {
+  setup({ DEEPSEEK_API_KEY: "", ANTHROPIC_API_KEY: "test-anthropic-key" });
+  try {
+    const result = await runHeadless({ task: "say hello", cwd: here, permission: "read-only", timeoutSec: 10 });
+    assert.equal(result.ok, true);
+    assert.match(result.text, /MOCK-OK: say hello/);
+  } finally {
+    restore();
+  }
+});
+
 test("runHeadless reports a failed final event", async () => {
   setup({ MOCK_DSH_MODE: "error" });
   try {
@@ -220,7 +231,7 @@ test("doctor reports the executor environment", () => {
   try {
     const report = doctor();
     assert.equal(report.ok, true);
-    assert.equal(report.checks.deepseekKey.ok, true);
+    assert.equal(report.checks.modelCredential.ok, true);
     assert.ok(report.checks.dshCli.value.endsWith(process.platform === "win32" ? "mock-dsh.cmd" : "mock-dsh.sh"));
   } finally {
     restore();

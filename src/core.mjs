@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { resolveDshBackend, runtimeStatus } from "./runtime.mjs";
-import { authStatus, missingApiKeyError, resolveDeepSeekKey } from "./auth.mjs";
+import { authStatus, missingModelCredentialError, resolveModelCredential } from "./auth.mjs";
 
 export const VERSION = "0.2.0";
 
@@ -22,6 +22,10 @@ export function dshHome() {
   return process.env.DSH_HOME || path.join(os.homedir(), ".dsh");
 }
 
+export function dshProfile() {
+  return process.env.DSH_PROFILE || "headless";
+}
+
 export function headlessHome() {
   return process.env.DSH_HEADLESS_HOME || path.join(os.homedir(), ".dsh-headless");
 }
@@ -31,13 +35,12 @@ export function defaultRunsDir() {
 }
 
 export function apiKeyStatus() {
-  return authStatus({ home: dshHome() });
+  return authStatus({ home: dshHome(), profile: dshProfile() });
 }
 
+/** DeepSeek key only. Third-party providers use their own env/profile credentials. */
 export function readDeepSeekKey() {
-  const resolved = resolveDeepSeekKey({ home: dshHome() });
-  if (!resolved.key) throw missingApiKeyError(apiKeyStatus());
-  return resolved.key;
+  return resolveModelCredential({ home: dshHome(), profile: dshProfile() }).deepseekKey;
 }
 
 function stamp() {
@@ -93,13 +96,17 @@ export async function runHeadless(options) {
   const runDir = makeRunDir(runsDir);
   writeFileSync(path.join(runDir, "prompt.txt"), task, "utf8");
 
-  const args = [...backend.prefixArgs, "--profile", "headless", "--json", "--permission-mode", permission];
+  const auth = apiKeyStatus();
+  if (!auth.ok) throw missingModelCredentialError(auth);
+  const deepseekKey = readDeepSeekKey();
+
+  const args = [...backend.prefixArgs, "--profile", dshProfile(), "--json", "--permission-mode", permission];
   if (sessionId) args.push("--session-id", sessionId);
   args.push("-");
 
   const childEnv = {
     ...process.env,
-    DEEPSEEK_API_KEY: readDeepSeekKey(),
+    ...(deepseekKey ? { DEEPSEEK_API_KEY: deepseekKey } : {}),
     DSH_PERMISSION_MODE: permission,
     ...env,
   };
@@ -349,11 +356,15 @@ export function doctor(options = {}) {
     report.checks.dshCli = { ok: false, error: status.localError || "no local dsh and bootstrap unavailable" };
   }
   const keyStatus = apiKeyStatus();
+  report.profile = dshProfile();
   if (keyStatus.ok) {
-    report.checks.deepseekKey = { ok: true, value: { source: keyStatus.source } };
+    report.checks.modelCredential = {
+      ok: true,
+      value: { source: keyStatus.source, sources: keyStatus.sources, profile: keyStatus.profile },
+    };
   } else {
     report.ok = false;
-    report.checks.deepseekKey = {
+    report.checks.modelCredential = {
       ok: false,
       needs_api_key: true,
       error: keyStatus.message,

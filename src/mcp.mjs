@@ -25,7 +25,8 @@ const server = new McpServer(
       "and dsh_scout to gather a bounded repository context pack before planning. " +
       "dsh_sessions and dsh_transcript inspect what the executor did; dsh_usage reports how different agents have used DSH. " +
       "If no local dsh CLI exists, dsh_runtime bootstrap can fetch the pinned DSH runtime through npm. " +
-      "This package never bundles a DeepSeek API key: if dsh_execute/dsh_run_plan/dsh_scout reports needs_api_key, call dsh_auth and ask the user to provide DEEPSEEK_API_KEY, then retry.",
+      "This package never bundles a model provider key: DSH can use DeepSeek or another configured provider. " +
+      "If dsh_execute/dsh_run_plan/dsh_scout reports needs_api_key, call dsh_auth and ask the user to provide the provider key, then retry.",
   },
 );
 
@@ -63,7 +64,7 @@ function asError(error) {
   };
   if (error.code === "MISSING_API_KEY") {
     payload.needs_api_key = true;
-    payload.next_action = "Call dsh_auth, ask the user for their DeepSeek API key, configure it, then retry.";
+    payload.next_action = "Call dsh_auth, ask the user for their model provider key, configure it, then retry.";
     payload.setup = error.auth?.setup;
   }
   return { content: [{ type: "text", text: JSON.stringify(payload, null, 2) }], isError: true };
@@ -353,9 +354,9 @@ server.registerTool(
 server.registerTool(
   "dsh_auth",
   {
-    title: "Check or explain DeepSeek API key setup",
+    title: "Check or explain model provider key setup",
     description:
-      "Call this first when an executor tool reports needs_api_key. Reports whether DEEPSEEK_API_KEY (environment or MCP client env) or ~/.dsh/.credentials.yaml is configured, without returning the key, and returns exact setup instructions for the user.",
+      "Call this first when an executor tool reports needs_api_key. Reports whether a model provider credential (DeepSeek, Anthropic, OpenAI, etc.) or a configured DSH profile provider is available, without returning the key, and returns setup instructions. DSH selects the actual provider/model from the active profile.",
     inputSchema: {},
   },
   async () => asText(authStatus()),
@@ -366,7 +367,7 @@ server.registerTool(
   {
     title: "Check the DSH executor bridge",
     description:
-      "Report whether the dsh CLI, DeepSeek credentials, runs directory, ledger path, proxy environment, and Node runtime are available.",
+      "Report whether the dsh CLI, model provider credential, runs directory, ledger path, proxy environment, and Node runtime are available.",
     inputSchema: {},
   },
   async () => {
@@ -383,8 +384,8 @@ await server.connect(transport);
 const initialAuth = authStatus();
 if (!initialAuth.ok) {
   log(
-    "WARNING: no DeepSeek API key found. This server does not bundle one. " +
-      "Ask the user for DEEPSEEK_API_KEY or configure ~/.dsh/.credentials.yaml; call dsh_auth for setup steps.",
+    "WARNING: no model provider credential found. This server does not bundle one. " +
+      "Ask the user for DEEPSEEK_API_KEY / ANTHROPIC_API_KEY / OPENAI_API_KEY or configure a provider in the DSH profile; call dsh_auth for setup steps.",
   );
 }
 log(`v${VERSION} ready`);

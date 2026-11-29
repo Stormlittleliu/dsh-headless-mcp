@@ -47,19 +47,25 @@ function readTask(flags) {
 }
 
 function printAuthStatus(status) {
-  console.log(`DeepSeek API key: ${status.configured ? `configured (${status.source})` : "MISSING"}`);
+  console.log(`Model provider credential: ${status.configured ? `configured (${status.source})` : "MISSING"}`);
+  console.log(`DSH profile: ${status.profile}`);
   for (const item of status.checked) {
     if (item.source === "env") {
       console.log(`  - env ${item.name}: ${item.present ? "present" : "not set"}`);
+    } else if (item.source === "file") {
+      const names = item.names?.length ? ` (${item.names.join(", ")})` : "";
+      console.log(`  - file ${item.path}: ${item.present ? `present${names}` : "not found"}`);
     } else {
-      console.log(`  - file ${item.path}: ${item.present ? "present" : "not found"}`);
+      console.log(`  - profile ${item.name}: ${item.present ? "configured" : "not detected"}`);
     }
   }
   if (!status.configured) {
-    console.log("\nThis package does not bundle an API key. Provide one in any of these ways:");
+    console.log("\nThis package does not bundle a model provider key. Use whichever provider DSH is configured for:");
+    console.log(`  DeepSeek:  ${status.setup.deepseek}`);
+    console.log(`  Anthropic: ${status.setup.anthropic}`);
+    console.log(`  OpenAI:    ${status.setup.openai}`);
+    console.log(`  Custom:    ${status.setup.custom}`);
     console.log(`  PowerShell: ${status.setup.env_powershell}`);
-    console.log(`  Bash:       ${status.setup.env_posix}`);
-    console.log(`  MCP config: ${status.setup.mcp_env}`);
     console.log(`  DSH file:   ${status.setup.credentials_file}`);
     for (const line of status.setup.credentials_yaml.split("\n")) console.log(`              ${line}`);
     console.log(`\nVerify with: ${status.setup.verify}`);
@@ -341,10 +347,12 @@ main()
   .catch((error) => {
     console.error(`dsh-headless: ${error.message}`);
     if (error.code === "MISSING_API_KEY" && error.auth?.setup) {
-      console.error("\nProvide a DeepSeek API key, then retry:");
+      console.error("\nProvide a model provider key, then retry:");
+      console.error(`  DeepSeek:  ${error.auth.setup.deepseek}`);
+      console.error(`  Anthropic: ${error.auth.setup.anthropic}`);
+      console.error(`  OpenAI:    ${error.auth.setup.openai}`);
+      console.error(`  Custom:    ${error.auth.setup.custom}`);
       console.error(`  PowerShell: ${error.auth.setup.env_powershell}`);
-      console.error(`  Bash:       ${error.auth.setup.env_posix}`);
-      console.error(`  MCP config: ${error.auth.setup.mcp_env}`);
       console.error(`  DSH file:   ${error.auth.setup.credentials_file}`);
       for (const line of error.auth.setup.credentials_yaml.split("\n")) console.error(`              ${line}`);
       console.error(`\nVerify with: ${error.auth.setup.verify}`);

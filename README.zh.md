@@ -5,7 +5,8 @@
 [English](README.md) | 中文
 
 一个很小的 MCP server：把编码任务交给 **DeepSeek Harness（DSH）** 的 headless 会话执行。
-不需要 DSH 桌面端、不需要 web host、不需要安装 DSH 插件——只要 Node 和 DeepSeek API Key。
+不需要 DSH 桌面端、不需要 web host、不需要安装 DSH 插件——只要 Node 和模型 provider 凭据
+（默认 DeepSeek；DSH 也可配置 Anthropic、OpenAI 或自定义网关）。
 DSH 运行时自动解析：有本地 `dsh` 就用本地，否则通过 `npm exec` 拉取钉住版本的
 `@deepseek-ai/dsh`。
 
@@ -107,7 +108,7 @@ npm run integrations:check
 | `dsh_sessions` | 列出持久化的 headless 会话 |
 | `dsh_transcript` | 把会话/运行渲染成可读 markdown |
 | `dsh_usage` | 查询本地 usage ledger（按 agent/tool/day） |
-| `dsh_auth` | 检查/说明 DeepSeek API Key 配置，不返回 Key 本身 |
+| `dsh_auth` | 检查/说明模型 provider 凭据配置，不返回凭据本身 |
 | `dsh_runtime` | 查看 DSH 后端或 bootstrap 钉住版本的运行时 |
 | `dsh_doctor` | 检查 dsh、凭据、权限、代理、ledger |
 
@@ -175,28 +176,39 @@ npx -y --package=dsh-headless-mcp dsh-headless usage events --limit 20
 - Node.js **>= 22.19** 运行 bridge；自动 npm bootstrap 需要 **>= 24.9**
   （`@deepseek-ai/dsh` 的 engines）。Node 较旧时请用 `DSH_CLI` 指向本地 DSH。
 - 不需要手动安装 DSH：优先用本地 `dsh`，否则首次调用通过 `npm exec` 拉取钉住版本。
-- `DEEPSEEK_API_KEY`，或 `~/.dsh/.credentials.yaml` 的 `refs.DEEPSEEK_API_KEY`。
+- 一个**模型 provider 凭据**：默认 DeepSeek，也可以在 DSH 的 active profile 中配置其它 provider；
+  见 [API Key](#api-key)。
 
 解析顺序：`--dsh-cli` / `DSH_CLI` → 常见安装路径 → PATH 上的 `dsh` → 固定版本的
 npm bootstrap。
 
 ## API Key
 
-本包**不内置 DeepSeek API Key**。第一次执行前必须由用户提供；缺失时
+本包**不内置任何模型 provider 凭据**。DSH 本身支持 DeepSeek、Anthropic、OpenAI、
+Moonshot/Kimi、Z.AI/GLM、Gemini，以及自定义 OpenAI-compatible / Anthropic / Gemini 网关。
+provider 和 model 由 **active DSH profile** 决定（`DSH_PROFILE`，默认 `headless`），
+bridge 不硬编码模型。
+
+第一次执行前必须由用户提供对应 provider 的凭据。缺失时
 `dsh_execute` / `dsh_run_plan` / `dsh_scout` 会返回 `needs_api_key: true` 和配置步骤，
-agent 应调用 `dsh_auth` 并提示用户。服务启动时也会在 stderr 打印一行明确警告。
+agent 应调用 `dsh_auth` 并提示用户；服务启动时也会在 stderr 打印明确警告。
 
-推荐顺序：
+常见方式：
 
-1. **DSH 凭据文件（推荐）**：`~/.dsh/.credentials.yaml` 里的
-   `refs.DEEPSEEK_API_KEY: sk-...`，不需要把 Key 写进 MCP 配置。
-2. **环境变量**：
+1. **DSH 凭据文件（推荐）**：`~/.dsh/.credentials.yaml` 的 `refs:` 下写入
+   `DEEPSEEK_API_KEY: sk-...` 或 `ANTHROPIC_API_KEY: sk-ant-...` 等。
+2. **Provider 环境变量**：
    ```powershell
-   $env:DEEPSEEK_API_KEY = "sk-..."
+   $env:DEEPSEEK_API_KEY = "sk-..."      # DeepSeek
+   $env:ANTHROPIC_API_KEY = "sk-ant-..." # Anthropic
+   $env:OPENAI_API_KEY = "sk-..."        # OpenAI
    ```
-   Linux/macOS：`export DEEPSEEK_API_KEY="sk-..."`。
-3. **MCP 客户端 env**：Codex 用 `[mcp_servers.dsh_headless.env]`；
-   VS Code 可用 `dshHeadless.env` 设置。
+3. **在 DSH profile 中配置自定义 provider**：在
+   `$DSH_HOME/profiles/<profile>/cordis.patch.yml` 中给 provider 加
+   `apiKeyEnv: YOUR_KEY_ENV`，然后设置该环境变量；profile 不是 `headless` 时用
+   `DSH_PROFILE` 指定。
+4. **MCP 客户端 env**：Codex 用 `[mcp_servers.dsh_headless.env]`；
+   Claude/Cursor 用 `env`；VS Code 用 `dshHeadless.env`。
 
 检查：
 
@@ -204,8 +216,8 @@ agent 应调用 `dsh_auth` 并提示用户。服务启动时也会在 stderr 打
 npx -y -p dsh-headless-mcp dsh-headless auth status
 ```
 
-Key 只会注入 DSH 子进程，不写日志、不写 ledger、不会被 `dsh_auth` 返回。
-各客户端示例见 [docs/api-key.md](docs/api-key.md)。
+凭据只会注入 DSH 子进程（有 DeepSeek key 时注入 DeepSeek key），不写日志、不写 ledger、
+不会被 `dsh_auth` 返回。各 provider/客户端示例见 [docs/api-key.md](docs/api-key.md)。
 
 ## 配置
 
@@ -213,7 +225,8 @@ Key 只会注入 DSH 子进程，不写日志、不写 ledger、不会被 `dsh_a
 |---|---|---|
 | `DSH_CLI` | 自动 | `dsh`/`dsh.cmd` 路径 |
 | `DSH_HOME` | `~/.dsh` | DSH home（凭据、会话） |
-| `DEEPSEEK_API_KEY` | 从 DSH 凭据读取 | DeepSeek API Key，见 [API Key](#api-key) |
+| `DSH_PROFILE` | `headless` | 使用的 DSH profile（决定 provider/model） |
+| `DEEPSEEK_API_KEY` | 从 DSH 凭据读取 | DeepSeek 凭据；见 [API Key](#api-key) |
 | `DSH_HEADLESS_HOME` | `~/.dsh-headless` | runs 与 ledger 根目录 |
 | `DSH_HEADLESS_RUNS` | `$DSH_HEADLESS_HOME/runs` | 每次运行的日志 |
 | `DSH_HEADLESS_LEDGER` | `$DSH_HEADLESS_HOME/ledger.jsonl` | usage ledger |
@@ -231,8 +244,9 @@ MCP 客户端常会清洗子进程环境；需要时在 server 配置里显式�
 DSH 使用你传入的权限预设（默认 `workspace-write`）。执行器是该工作区内的自主 agent，
 可以改文件、跑命令；不要指向你不允许 agent 修改的目录。
 
-server 只把 `DEEPSEEK_API_KEY` 注入子进程，不记录它；v0.1 只走 stdio，不监听端口。
-详见 [SECURITY.md](SECURITY.md)。
+server 只在有 DeepSeek 凭据时把 `DEEPSEEK_API_KEY` 注入子进程；其它 provider 的 key
+留在继承的环境变量或 DSH profile 中，不记录、不写 ledger、不由 `dsh_auth` 返回；
+v0.1 只走 stdio，不监听端口。详见 [SECURITY.md](SECURITY.md)。
 
 ## 兼容性
 

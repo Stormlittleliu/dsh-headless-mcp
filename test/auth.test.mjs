@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { authStatus, missingApiKeyError, resolveDeepSeekKey } from "../src/auth.mjs";
@@ -38,6 +38,38 @@ test("DSH credentials file is read without putting the key in status", () => {
   }
 });
 
+test("third-party provider env is detected", () => {
+  const home = tempHome();
+  try {
+    const status = authStatus({ env: { ANTHROPIC_API_KEY: "sk-ant" }, home });
+    assert.equal(status.ok, true);
+    assert.equal(status.source, "env:ANTHROPIC_API_KEY");
+    assert.equal(status.providers.find((provider) => provider.id === "anthropic").configured, true);
+    assert.equal(status.needs_api_key, false);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("custom profile apiKeyEnv is detected", () => {
+  const home = tempHome();
+  try {
+    const profileDir = path.join(home, "profiles", "headless");
+    mkdirSync(profileDir, { recursive: true });
+    writeFileSync(
+      path.join(profileDir, "cordis.patch.yml"),
+      "- id: llm-pi-ai\n  config:\n    providers:\n      gateway:\n        apiKeyEnv: GATEWAY_API_KEY\n",
+      "utf8",
+    );
+    const status = authStatus({ env: { GATEWAY_API_KEY: "sk-gw" }, home });
+    assert.equal(status.ok, true);
+    assert.equal(status.source, "env:GATEWAY_API_KEY");
+    assert.equal(status.profile, "headless");
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
 test("missing key returns actionable instructions and a typed error", () => {
   const home = tempHome();
   try {
@@ -45,7 +77,7 @@ test("missing key returns actionable instructions and a typed error", () => {
     assert.equal(status.ok, false);
     assert.equal(status.needs_api_key, true);
     assert.equal(status.source, null);
-    assert.match(status.message, /does not bundle a key/);
+    assert.match(status.message, /does not bundle/);
     assert.ok(status.setup.env_powershell.includes("DEEPSEEK_API_KEY"));
     assert.ok(status.setup.credentials_file.endsWith(".credentials.yaml"));
     const error = missingApiKeyError(status);
