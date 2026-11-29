@@ -53,6 +53,8 @@ otherwise the pinned `@deepseek-ai/dsh` runtime is fetched once through npm.
   `claude plugin install dsh-headless-mcp@dsh-headless`.
 - Cursor: load `integrations/cursor` or submit the repo at
   https://cursor.com/marketplace/publish.
+- VS Code: package `integrations/vscode` as a VSIX, or copy
+  `integrations/vscode/mcp.json` to `.vscode/mcp.json`.
 - Portable Agent Plugins: use `integrations/agent-plugins`.
 - Any MCP client: use the `mcpServers` config above.
 

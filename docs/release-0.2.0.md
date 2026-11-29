@@ -16,7 +16,8 @@ If no local `dsh` CLI is present, it fetches the pinned official
 - **Local usage ledger**: which agents used DSH, what they ran, success rate, wall
   time, and token usage; task text is hashed by default.
 - **One core, many plugin faces**: generated Codex, Claude Code, Cursor, and
-  portable Agent Plugins manifests, plus marketplace catalogs.
+  portable Agent Plugins manifests, plus marketplace catalogs. (The VS Code
+  extension is available from the repository after this release.)
 - **Contracts and gates**: RuntimeBackend/RuntimeManifest/RunResult docs, version
   axes, import-boundary gate, CLI integration tests, CI matrix (Windows/Linux/macOS
   x Node 22/24), dependency/size/telemetry budgets.

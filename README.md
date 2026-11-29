@@ -93,27 +93,44 @@ Then restart Codex (MCP servers are read at process start) and ask it to
 }
 ```
 
+### VS Code
+
+Install the extension from `integrations/vscode`:
+
+```powershell
+cd integrations/vscode
+npx --yes @vscode/vsce package --no-dependencies
+code --install-extension dsh-headless-mcp-0.2.0.vsix
+```
+
+It registers the `dsh-headless` MCP server with VS Code's MCP provider API and adds
+`DSH: Execute Task with DeepSeek`, `DSH: Runtime Status`, and
+`DSH: Bootstrap Runtime` commands. If your VS Code build does not expose the MCP
+provider API, copy `integrations/vscode/mcp.json` to `.vscode/mcp.json`.
+
 More examples: [examples/](examples/). The `skills/plan-exec/SKILL.md` file contains
 a planner/executor skill for Codex and Claude-style skill systems.
 
 ## One core, many plugin ecosystems
 
 The same MCP server ships a generated face for each plugin system, so an agent
-browsing Codex, Claude Code, Cursor, or the portable Agent Plugins format can find
-and install it without knowing the npm name.
+browsing Codex, Claude Code, Cursor, VS Code, or the portable Agent Plugins format
+can find and install it without knowing the npm name.
 
 | Ecosystem | Install |
 |---|---|
 | Codex plugin | `codex plugin marketplace add Stormlittleliu/dsh-headless-mcp`<br>`codex plugin add dsh-headless-mcp@dsh-headless` |
 | Claude Code plugin | `claude plugin marketplace add Stormlittleliu/dsh-headless-mcp`<br>`claude plugin install dsh-headless-mcp@dsh-headless` |
 | Cursor | submit the repo at <https://cursor.com/marketplace/publish>, or load `integrations/cursor` locally |
+| VS Code extension | package `integrations/vscode` as a VSIX, or copy `integrations/vscode/mcp.json` to `.vscode/mcp.json` |
 | Portable Agent Plugins | point a compatible client at `integrations/agent-plugins` |
 | Any MCP client | use the `mcpServers` config above |
 | DSH ecosystem | no plugin needed; use the `dsh-headless` CLI / MCP config |
 
 Marketplace catalogs live at the repository root (`.agents/plugins/`,
-`.claude-plugin/`, `.cursor-plugin/`). The faces are generated from one metadata
-source:
+`.claude-plugin/`, `.cursor-plugin/`). The Codex, Claude, Cursor, and portable
+faces are generated from one metadata source; the VS Code extension is a
+hand-maintained package:
 
 ```bash
 npm run integrations:build
@@ -246,7 +263,7 @@ and binds no network port in v0.1 (stdio only). See [SECURITY.md](SECURITY.md).
 
 - DSH 0.2.x headless profile.
 - Windows, macOS, Linux.
-- MCP clients that support stdio servers (Codex, Claude Code, Cursor, custom).
+- MCP clients that support stdio servers (Codex, Claude Code, Cursor, VS Code Copilot, custom).
 - No DSH plugin API or private service is used; only the public `dsh` CLI.
 
 ## How it compares

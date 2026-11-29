@@ -8,6 +8,8 @@ Published:
 - GitHub: https://github.com/Stormlittleliu/dsh-headless-mcp; tag `v0.2.0`
   (`3c4d226`); CI all 7 jobs green.
 - Release notes: `docs/release-0.2.0.md` (create the GitHub Release from this file).
+- VS Code extension: source and VSIX packaging are ready in
+  `integrations/vscode`; it is not published to the VS Code Marketplace yet.
 - Verified: 39 tests, contracts/CLI/runtime gates, budget pass, `npm view` reports
   `0.2.0`, and `npx -y -p dsh-headless-mcp dsh-headless runtime status` works
   outside the package directory.
@@ -103,7 +105,13 @@ claude plugin validate .\integrations\claude --strict
 ```
 
 `integrations:check` is also part of `npm test`. A stale skill copy or version
-mismatch fails the check.
+mismatch fails the check. The VS Code extension is validated for version,
+commands, provider id, and MCP config; package it with:
+
+```powershell
+cd integrations\vscode
+npx --yes @vscode/vsce package --no-dependencies
+```
 
 Release notes for the GitHub/npm release: [`docs/release-0.2.0.md`](docs/release-0.2.0.md).
 The automated path is [`scripts/release-0.2.0.ps1`](scripts/release-0.2.0.ps1).
@@ -150,6 +158,10 @@ npx -y --package=dsh-headless-mcp dsh-headless-mcp
   and `claude plugin install dsh-headless-mcp@dsh-headless`.
 - Cursor: submit the repository at <https://cursor.com/marketplace/publish>;
   `.cursor-plugin/marketplace.json` lists the plugin.
+- VS Code Marketplace: create publisher `stormlittleliu` at
+  <https://marketplace.visualstudio.com/manage>, then run
+  `cd integrations/vscode; npx --yes @vscode/vsce publish --no-dependencies`.
+  Extension id: `stormlittleliu.dsh-headless-mcp`.
 - Portable Agent Plugins: `integrations/agent-plugins` is directly loadable by
   compatible clients.
 

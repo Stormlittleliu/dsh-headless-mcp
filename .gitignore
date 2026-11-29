@@ -8,3 +8,4 @@ coverage/
 .dsh-headless/
 runs/
 *.local
+*.vsix

@@ -1,0 +1,129 @@
+{
+  "name": "dsh-headless-mcp",
+  "displayName": "DSH Headless Executor",
+  "description": "Delegate coding tasks to DeepSeek Harness (DSH) headless sessions from Copilot Chat, the command palette, or any MCP client.",
+  "version": "0.2.0",
+  "publisher": "stormlittleliu",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.102.0"
+  },
+  "categories": [
+    "AI",
+    "Other"
+  ],
+  "keywords": [
+    "deepseek",
+    "deepseek-harness",
+    "dsh",
+    "mcp",
+    "mcp-server",
+    "headless",
+    "executor",
+    "copilot",
+    "agent"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./src/extension.js",
+  "extensionKind": [
+    "workspace"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false
+    }
+  },
+  "contributes": {
+    "commands": [
+      {
+        "command": "dshHeadless.executeTask",
+        "title": "DSH: Execute Task with DeepSeek",
+        "category": "DSH"
+      },
+      {
+        "command": "dshHeadless.runtimeStatus",
+        "title": "DSH: Runtime Status",
+        "category": "DSH"
+      },
+      {
+        "command": "dshHeadless.bootstrapRuntime",
+        "title": "DSH: Bootstrap Runtime",
+        "category": "DSH"
+      }
+    ],
+    "mcpServerDefinitionProviders": [
+      {
+        "id": "dsh-headless-provider",
+        "label": "DSH Headless Executor"
+      }
+    ],
+    "configuration": {
+      "title": "DSH Headless",
+      "properties": {
+        "dshHeadless.cliCommand": {
+          "type": "string",
+          "default": "npx",
+          "description": "Command used to run the dsh-headless CLI."
+        },
+        "dshHeadless.cliArgs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "-y",
+            "-p",
+            "dsh-headless-mcp",
+            "dsh-headless"
+          ],
+          "description": "Arguments placed before the dsh-headless subcommand."
+        },
+        "dshHeadless.mcpCommand": {
+          "type": "string",
+          "default": "npx",
+          "description": "Command that starts the dsh-headless MCP server."
+        },
+        "dshHeadless.mcpArgs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "-y",
+            "dsh-headless-mcp"
+          ],
+          "description": "Arguments passed to the MCP server command."
+        },
+        "dshHeadless.permission": {
+          "type": "string",
+          "enum": [
+            "read-only",
+            "workspace-write",
+            "danger-full-access"
+          ],
+          "default": "workspace-write",
+          "description": "Permission preset used by the Execute Task command."
+        },
+        "dshHeadless.env": {
+          "type": "object",
+          "default": {},
+          "description": "Extra environment variables for the MCP server and CLI (for example DEEPSEEK_API_KEY or proxy settings)."
+        }
+      }
+    }
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Stormlittleliu/dsh-headless-mcp.git"
+  },
+  "homepage": "https://github.com/Stormlittleliu/dsh-headless-mcp",
+  "bugs": {
+    "url": "https://github.com/Stormlittleliu/dsh-headless-mcp/issues"
+  },
+  "scripts": {
+    "package": "npx --yes @vscode/vsce package --no-dependencies",
+    "publish": "npx --yes @vscode/vsce publish --no-dependencies"
+  }
+}

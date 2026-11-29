@@ -1,8 +1,9 @@
 # One core, many plugin ecosystems
 
 `dsh-headless-mcp` is a single MCP server. The `integrations/` directory holds
-generated "faces" for the plugin systems agents actually browse. Do not edit these
-by hand: they are produced from `package.json` and `skills/plan-exec/SKILL.md`.
+"faces" for the plugin systems agents actually browse. Most are generated from
+`package.json` and `skills/plan-exec/SKILL.md`; the VS Code extension is a
+hand-maintained package because it includes extension code.
 
 | Ecosystem | Directory | Entry |
 |---|---|---|
@@ -10,6 +11,7 @@ by hand: they are produced from `package.json` and `skills/plan-exec/SKILL.md`.
 | Cursor | `integrations/cursor` | `.cursor-plugin/plugin.json` + `mcp.json` + `skills/` |
 | Claude Code | `integrations/claude` | `.claude-plugin/plugin.json` + `.mcp.json` + `skills/` |
 | Codex | `integrations/codex` | `.codex-plugin/plugin.json` + `.mcp.json` + `skills/` |
+| VS Code | `integrations/vscode` | extension `package.json` + `src/extension.js` + `mcp.json` |
 | DSH ecosystem | `integrations/dsh` | listing entry, not a `dsh plugin add` bundle |
 | Any MCP client | `integrations/mcp` | config snippet |
 
@@ -38,6 +40,19 @@ claude plugin install dsh-headless-mcp@dsh-headless
 Cursor: submit the repository at <https://cursor.com/marketplace/publish>, or load
 `integrations/cursor` locally while developing.
 
+VS Code:
+
+```powershell
+cd integrations/vscode
+npx --yes @vscode/vsce package --no-dependencies
+code --install-extension dsh-headless-mcp-0.2.0.vsix
+```
+
+The extension registers the MCP server through `vscode.lm.registerMcpServerDefinitionProvider`
+and adds three command-palette commands. VS Code 1.102+ is required for the MCP
+provider API; older builds can use `integrations/vscode/mcp.json` as
+`.vscode/mcp.json`.
+
 Portable Agent Plugins: point a compatible client at `integrations/agent-plugins`.
 
 DSH itself does not need a plugin for this workflow; use the `dsh-headless` CLI or
@@ -51,7 +66,10 @@ npm run integrations:build
 npm run integrations:check
 ```
 
-CI runs `integrations:check`; a stale or malformed face fails the build.
+CI runs `integrations:check`; a stale or malformed face fails the build. The VS
+Code extension's version, commands, provider id, and MCP config are validated too;
+run `npx --yes @vscode/vsce package --no-dependencies` in `integrations/vscode` to
+test packaging.
 
 ## Add a new ecosystem
 

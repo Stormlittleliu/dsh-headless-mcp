@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- VS Code extension face (`integrations/vscode`): MCP server definition provider,
+  three command-palette commands, settings, VSIX packaging and validation.
+
 ## 0.2.0 — 2026-11-29
 
 - Automatic DSH runtime bootstrap: when no local `dsh` exists, the server invokes

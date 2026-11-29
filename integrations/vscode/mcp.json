@@ -1,0 +1,12 @@
+{
+  "servers": {
+    "dsh-headless": {
+      "type": "stdio",
+      "command": "npx",
+      "args": [
+        "-y",
+        "dsh-headless-mcp"
+      ]
+    }
+  }
+}

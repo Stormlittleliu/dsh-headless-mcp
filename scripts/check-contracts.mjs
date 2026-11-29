@@ -52,6 +52,7 @@ export const FACE_MANIFESTS = [
   "integrations/claude/.claude-plugin/plugin.json",
   "integrations/codex/.codex-plugin/plugin.json",
   "integrations/cursor/.cursor-plugin/plugin.json",
+  "integrations/vscode/package.json",
 ];
 
 export const MARKETPLACES = [

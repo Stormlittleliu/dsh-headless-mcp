@@ -10,7 +10,7 @@ Implementation status after the 2026-11-29 parallel run:
 | 1 runtime resolution | done in 0.2.0 | local/npx bootstrap, `dsh_runtime`, `runtime status` |
 | 2 builder spike | done: mechanism GO, under-budget artifact NO-GO | `docs/runtime-builder-spike.md`, `docs/runtime-builder-metrics.md`, `packages/runtime-builder/` |
 | 3 prebuilt artifacts | closed pending a budget revision | 1,145.87 MB raw / 569.60 MB pruned; budget 250 MB |
-| 4 integrations | done in 0.2.0 | 4 plugin faces + 3 marketplaces, `integrations:check` |
+| 4 integrations | done in 0.2.0 | 4 plugin faces + VS Code extension + 3 marketplaces, `integrations:check` |
 | 5 hardening | done scaffolding | CI matrix, `scripts/check-budget.mjs`, `docs/hardening.md` |
 | 6 release | pending | npm/GitHub auth required |
 | 7 embedded ③ | deferred | not started |

@@ -76,6 +76,31 @@ checkPath("integrations/codex/.mcp.json", "codex");
 checkPath("integrations/codex/skills/plan-exec/SKILL.md", "codex");
 checkMcp("integrations/codex/.mcp.json", { direct: true });
 
+// VS Code extension
+const vscodePkg = json("integrations/vscode/package.json");
+assert.equal(vscodePkg.version, version, "vscode: version must match the bridge");
+assert.equal(vscodePkg.main, "./src/extension.js", "vscode: unexpected main entry");
+assert.equal(vscodePkg.engines?.vscode, "^1.102.0", "vscode: engine range must support the MCP provider API");
+assert.ok(vscodePkg.publisher, "vscode: publisher missing");
+const vscodeCommands = (vscodePkg.contributes?.commands ?? []).map((entry) => entry.command);
+for (const command of ["dshHeadless.executeTask", "dshHeadless.runtimeStatus", "dshHeadless.bootstrapRuntime"]) {
+  assert.ok(vscodeCommands.includes(command), `vscode: missing command ${command}`);
+}
+const vscodeProviders = (vscodePkg.contributes?.mcpServerDefinitionProviders ?? []).map((entry) => entry.id);
+assert.ok(vscodeProviders.includes("dsh-headless-provider"), "vscode: MCP provider contribution missing");
+checkPath("integrations/vscode/src/extension.js", "vscode");
+checkPath("integrations/vscode/mcp.json", "vscode");
+const vscodeMcp = json("integrations/vscode/mcp.json");
+const vscodeServer = vscodeMcp.servers?.["dsh-headless"];
+assert.ok(vscodeServer, "vscode: dsh-headless server missing from mcp.json");
+assert.equal(vscodeServer.type, "stdio");
+assert.equal(vscodeServer.command, "npx");
+assert.deepEqual(vscodeServer.args, ["-y", "dsh-headless-mcp"]);
+const vscodeSource = readFileSync(path.join(root, "integrations/vscode/src/extension.js"), "utf8");
+assert.match(vscodeSource, /registerMcpServerDefinitionProvider/, "vscode: provider API not used");
+assert.match(vscodeSource, /dsh-headless-provider/, "vscode: provider id mismatch");
+assert.match(vscodeSource, /McpStdioServerDefinition/, "vscode: stdio MCP definition missing");
+
 // Marketplaces
 const codexMarket = json(".agents/plugins/marketplace.json");
 assert.ok(codexMarket.name && Array.isArray(codexMarket.plugins));
@@ -100,4 +125,4 @@ for (const face of ["agent-plugins", "cursor", "claude", "codex"]) {
   assert.equal(copied, sourceSkill, `${face}: stale skill copy; run npm run integrations:build`);
 }
 
-console.log(`integrations ok: 4 plugin faces + 3 marketplaces @ ${version}`);
+console.log(`integrations ok: 4 plugin faces + 1 VS Code extension + 3 marketplaces @ ${version}`);
