@@ -1,27 +1,29 @@
 # Publishing checklist
 
-## 0.2.2 release prep (2026-11-30)
+## 0.2.2 status (2026-11-30)
 
-Ready to publish:
+Published:
 
-- version `0.2.2` in `package.json`, `package-lock.json`, `src/core.mjs`, and
-  `integrations/vscode/package.json`;
-- `staged-parallel-plan` skill copied into all four plugin faces;
-- `integrations:check` validates every skill copy;
-- release notes: `docs/release-0.2.2.md`;
-- artifacts staged under `release/` (not committed).
+- npm: **`dsh-headless-mcp@0.2.2`**, `latest`
+- GitHub Release: https://github.com/Stormlittleliu/dsh-headless-mcp/releases/tag/v0.2.2
+  with `dsh-headless-mcp-0.2.2.vsix` and `dsh-headless-mcp-0.2.2.tgz` assets
+- Tag: `v0.2.2`; main `9f7a4d3`
+- New `staged-parallel-plan` skill copied into all four plugin faces
+- 49 tests pass; budget pass; 73-file / 70.9 kB package
 
-Publish commands:
+Post-publish checks:
 
 ```powershell
-cd E:\dsh\dsh-headless-mcp
-npm publish --access public
-git tag v0.2.2
-git push origin main v0.2.2
+npm view dsh-headless-mcp@0.2.2 version
+npx -y -p dsh-headless-mcp@0.2.2 dsh-headless models
 ```
 
-Then create the GitHub Release for `v0.2.2` with the VSIX and tarball. VS Code
-Marketplace still needs the publisher/PAT.
+Remaining distribution work:
+
+- VS Code Marketplace is deferred until a `stormlittleliu` publisher and PAT
+  exist; the 0.2.2 VSIX is attached to the GitHub Release.
+- Cursor and VS Code editor surfaces are treated as editor integrations, not
+  standalone agent hosts.
 
 ## 0.2.1 status (2026-11-29)
 
