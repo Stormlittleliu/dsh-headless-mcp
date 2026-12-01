@@ -100,7 +100,7 @@ Install the extension from `integrations/vscode`:
 ```powershell
 cd integrations/vscode
 npx --yes @vscode/vsce package --no-dependencies
-code --install-extension dsh-headless-mcp-0.2.2.vsix
+code --install-extension dsh-headless-mcp-0.2.3.vsix
 ```
 
 It registers the `dsh-headless` MCP server with VS Code's MCP provider API and adds

@@ -6,7 +6,7 @@ import { resolveDshBackend, runtimeStatus } from "./runtime.mjs";
 import { authStatus, missingModelCredentialError, resolveModelCredential } from "./auth.mjs";
 import { resolveWindowsShell } from "./windows-shell.mjs";
 
-export const VERSION = "0.2.2";
+export const VERSION = "0.2.3";
 
 const PROMPT_DIR = new URL("./prompts/", import.meta.url);
 const SCHEMA_PATH = new URL("./schemas/plan.schema.json", import.meta.url);

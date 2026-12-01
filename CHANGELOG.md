@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.3 - 2026-12-01
+
+- Windows subprocesses resolve `ComSpec` with a `SystemRoot`/`cmd.exe` fallback; child processes use `windowsHide`.
+- Removed the UTF-8 BOM from the integration build script.
+- Added the opt-in independent `dsh-desktop-session-host@0.1.0` package and optional `dsh_desktop_send` MCP tool; final desktop background report delivery is out of scope.
+
 ## 0.2.2 - 2026-11-30
 
 - New `staged-parallel-plan` skill: contract-first staged plans, dependency

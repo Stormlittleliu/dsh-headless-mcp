@@ -13,7 +13,7 @@
 #>
 [CmdletBinding()]
 param(
-  [string]$Version = '0.2.2',
+  [string]$Version = '0.2.3',
   [string]$Remote = 'origin',
   [switch]$SkipTests,
   [switch]$CreateGitHubRelease

@@ -27,7 +27,7 @@ extension starts the pinned npm runtime on first use.
 ```powershell
 cd integrations/vscode
 npx --yes @vscode/vsce package --no-dependencies
-code --install-extension dsh-headless-mcp-0.2.2.vsix
+code --install-extension dsh-headless-mcp-0.2.3.vsix
 ```
 
 Or, while developing, open this folder in VS Code and press **F5** to launch an

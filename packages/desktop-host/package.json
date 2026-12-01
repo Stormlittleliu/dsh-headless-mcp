@@ -6,9 +6,32 @@
   "main": "index.mjs",
   "files": [
     "index.mjs",
-    "cordis.patch.yml"
+    "cordis.patch.yml",
+    "README.md",
+    "LICENSE"
   ],
   "license": "MIT",
+  "author": "Stormlittleliu",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Stormlittleliu/dsh-headless-mcp.git",
+    "directory": "packages/desktop-host"
+  },
+  "homepage": "https://github.com/Stormlittleliu/dsh-headless-mcp/tree/main/packages/desktop-host",
+  "bugs": {
+    "url": "https://github.com/Stormlittleliu/dsh-headless-mcp/issues"
+  },
+  "keywords": [
+    "deepseek-harness",
+    "dsh",
+    "cordis",
+    "desktop",
+    "session-host",
+    "mcp"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
   "engines": {
     "dsh": ">=0.2.2-rc.1 <0.3.0"
   },
