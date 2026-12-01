@@ -11,6 +11,10 @@ if (process.argv.includes("--dump-config")) {
 const task = fs.readFileSync(0, "utf8");
 const mode = process.env.MOCK_DSH_MODE || "ok";
 const sessionId = process.env.MOCK_DSH_SESSION || "session-mock-1234";
+const tokenPresence =
+  process.env.MOCK_DSH_REPORT_DESKTOP_TOKEN_PRESENCE === "1"
+    ? `\nDSH_DESKTOP_TOKEN_PRESENT=${process.env.DSH_DESKTOP_TOKEN !== undefined}`
+    : "";
 const write = (event) => process.stdout.write(`${JSON.stringify(event)}\n`);
 
 write({ type: "session", sessionId, cwd: process.cwd() });
@@ -35,6 +39,6 @@ if (mode === "error") {
     type: "final",
     sessionId,
     reason: { kind: "completed" },
-    text: `MOCK-OK: ${task.trim().split(/\r?\n/)[0]}`,
+    text: `MOCK-OK: ${task.trim().split(/\r?\n/)[0]}${tokenPresence}`,
   });
 }

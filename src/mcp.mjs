@@ -14,6 +14,12 @@ import {
   renderRunMarkdown,
   renderSessionMarkdown,
 } from "./transcript.mjs";
+import { desktopConfig, sendDesktop } from "./desktop-client.mjs";
+
+// Capture opt-in desktop config before any child process can inherit the bearer.
+// Delete it immediately, even when the opt-in config is invalid.
+const desktop = desktopConfig(process.env);
+delete process.env.DSH_DESKTOP_TOKEN;
 
 const log = (...args) => console.error("[dsh-headless-mcp]", ...args);
 
@@ -397,6 +403,42 @@ server.registerTool(
     }
   },
 );
+
+if (desktop) {
+  const idSchema = z.string().regex(/^[A-Za-z0-9._:-]{1,128}(?![\s\S])/);
+  const desktopFailure = (code, requestId) => ({
+    content: [{ type: "text", text: JSON.stringify({ error: { code }, requestId }) }],
+    isError: true,
+  });
+
+  server.registerTool(
+    "dsh_desktop_send",
+    {
+      description: "Queue a message in an allowlisted DSH desktop session; admission only, no retry.",
+      inputSchema: {
+        sessionId: idSchema.describe("Session id."),
+        requestId: idSchema.describe("Stable request id."),
+        text: z
+          .string()
+          .refine(
+            (text) => text.trim().length > 0 && Buffer.byteLength(text) <= 8192,
+            "Nonblank, max 8192 UTF-8 bytes.",
+          ),
+      },
+    },
+    async ({ sessionId, requestId, text }, extra) => {
+      const result = await sendDesktop({
+        ...desktop,
+        sessionId,
+        requestId,
+        text,
+        signal: extra?.signal,
+      });
+      if (!result.ok) return desktopFailure(result.code, requestId);
+      return asText({ accepted: true, sessionId, requestId });
+    },
+  );
+}
 
 const transport = new StdioServerTransport();
 await server.connect(transport);

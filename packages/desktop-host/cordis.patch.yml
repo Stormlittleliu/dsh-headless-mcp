@@ -1,0 +1,4 @@
+- insert:
+    - id: dsh-desktop-session-host
+      name: dsh-desktop-session-host
+      disabled: true

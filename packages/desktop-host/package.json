@@ -1,0 +1,20 @@
+{
+  "name": "dsh-desktop-session-host",
+  "version": "0.1.0",
+  "description": "Local loopback Cordis host that queues explicit messages into an existing DSH desktop session.",
+  "type": "module",
+  "main": "index.mjs",
+  "files": [
+    "index.mjs",
+    "cordis.patch.yml"
+  ],
+  "license": "MIT",
+  "engines": {
+    "dsh": ">=0.2.2-rc.1 <0.3.0"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}
