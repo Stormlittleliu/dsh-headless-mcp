@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { resolveDshBackend, runtimeStatus } from "./runtime.mjs";
 import { authStatus, missingModelCredentialError, resolveModelCredential } from "./auth.mjs";
+import { resolveWindowsShell } from "./windows-shell.mjs";
 
 export const VERSION = "0.2.2";
 
@@ -139,10 +140,11 @@ export async function runHeadless(options) {
     const quoted = args.map((a) => (/[\s"]/.test(a) ? `"${a.replace(/"/g, '\\"')}"` : a)).join(" ");
     const isPath = /[\\/]/.test(backend.command) || /^[A-Za-z]:/.test(backend.command);
     const commandLine = isPath ? `""${backend.command}" ${quoted}"` : `${backend.command} ${quoted}`;
-    child = spawn(process.env.ComSpec, ["/d", "/s", "/c", commandLine], {
+    child = spawn(resolveWindowsShell(), ["/d", "/s", "/c", commandLine], {
       cwd,
       env: childEnv,
       windowsVerbatimArguments: true,
+      windowsHide: true,
       stdio: ["pipe", "pipe", "pipe"],
     });
   } else {
@@ -320,7 +322,11 @@ export async function runShell(command, cwd, timeoutSec = 900) {
   const started = Date.now();
   const isWin = process.platform === "win32";
   const child = isWin
-    ? spawn(process.env.ComSpec, ["/d", "/s", "/c", command], { cwd, stdio: ["ignore", "pipe", "pipe"] })
+    ? spawn(resolveWindowsShell(), ["/d", "/s", "/c", command], {
+        cwd,
+        windowsHide: true,
+        stdio: ["ignore", "pipe", "pipe"],
+      })
     : spawn("/bin/sh", ["-c", command], { cwd, stdio: ["ignore", "pipe", "pipe"] });
   child.stdout.setEncoding("utf8");
   child.stderr.setEncoding("utf8");

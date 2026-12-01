@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { resolveWindowsShell } from "./windows-shell.mjs";
 
 export const DSH_PACKAGE = "@deepseek-ai/dsh";
 export const DSH_VERSION = "0.2.2-rc.5";
@@ -139,9 +140,10 @@ function spawnCapture(plan, args, { timeoutSec = 900, env = {} } = {}) {
     const quoted = allArgs.map((arg) => (/[\s"]/.test(arg) ? `"${arg.replace(/"/g, '\\"')}"` : arg)).join(" ");
     const isPath = /[\\/]/.test(plan.command) || /^[A-Za-z]:/.test(plan.command);
     const commandLine = isPath ? `""${plan.command}" ${quoted}"` : `${plan.command} ${quoted}`;
-    child = spawn(process.env.ComSpec, ["/d", "/s", "/c", commandLine], {
+    child = spawn(resolveWindowsShell(), ["/d", "/s", "/c", commandLine], {
       env: childEnv,
       windowsVerbatimArguments: true,
+      windowsHide: true,
       stdio: ["ignore", "pipe", "pipe"],
     });
   } else {

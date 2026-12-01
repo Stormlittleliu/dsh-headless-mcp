@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { resolveDshBackend } from "./runtime.mjs";
+import { resolveWindowsShell } from "./windows-shell.mjs";
 
 export const MODELS_SCHEMA = "dsh-headless-mcp/models/v1";
 export const DEFAULT_PROVIDER = "deepseek-official";
@@ -59,9 +60,10 @@ function runDumpConfig(backend, args, { timeoutSec = 60 } = {}) {
     const commandLine = isPath
       ? `""${backend.command}" ${allArgs.map(quoteArg).join(" ")}"`
       : `${backend.command} ${allArgs.map(quoteArg).join(" ")}`;
-    child = spawn(process.env.ComSpec, ["/d", "/s", "/c", commandLine], {
+    child = spawn(resolveWindowsShell(), ["/d", "/s", "/c", commandLine], {
       env: process.env,
       windowsVerbatimArguments: true,
+      windowsHide: true,
       stdio: ["ignore", "pipe", "pipe"],
     });
   } else {
