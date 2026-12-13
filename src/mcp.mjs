@@ -14,7 +14,7 @@ import {
   renderRunMarkdown,
   renderSessionMarkdown,
 } from "./transcript.mjs";
-import { desktopConfig, sendDesktop } from "./desktop-client.mjs";
+import { desktopConfig, executeDesktop, resultDesktop, sendDesktop } from "./desktop-client.mjs";
 
 // Capture opt-in desktop config before any child process can inherit the bearer.
 // Delete it immediately, even when the opt-in config is invalid.
@@ -405,37 +405,53 @@ server.registerTool(
 );
 
 if (desktop) {
-  const idSchema = z.string().regex(/^[A-Za-z0-9._:-]{1,128}(?![\s\S])/);
-  const desktopFailure = (code, requestId) => ({
-    content: [{ type: "text", text: JSON.stringify({ error: { code }, requestId }) }],
+  const idSchema = z.string().regex(/^[A-Za-z0-9._:-]{1,128}$/);
+  const textSchema = z
+    .string()
+    .refine(
+      (text) => text.trim().length > 0 && Buffer.byteLength(text, "utf8") <= 8192,
+      "Nonblank, max 8192 UTF-8 bytes.",
+    );
+  const failure = (code, extra = {}) => ({
+    content: [{ type: "text", text: JSON.stringify({ error: { code }, ...extra }) }],
     isError: true,
   });
+  const executionText = ({ ok, ...payload }) => asText(payload);
 
   server.registerTool(
     "dsh_desktop_send",
     {
-      description: "Queue a message in an allowlisted DSH desktop session; admission only, no retry.",
-      inputSchema: {
-        sessionId: idSchema.describe("Session id."),
-        requestId: idSchema.describe("Stable request id."),
-        text: z
-          .string()
-          .refine(
-            (text) => text.trim().length > 0 && Buffer.byteLength(text) <= 8192,
-            "Nonblank, max 8192 UTF-8 bytes.",
-          ),
-      },
+      description: "Queue a message in an allowlisted DSH desktop session; no retry.",
+      inputSchema: { sessionId: idSchema, requestId: idSchema, text: textSchema },
     },
     async ({ sessionId, requestId, text }, extra) => {
-      const result = await sendDesktop({
-        ...desktop,
-        sessionId,
-        requestId,
-        text,
-        signal: extra?.signal,
-      });
-      if (!result.ok) return desktopFailure(result.code, requestId);
+      const result = await sendDesktop({ ...desktop, sessionId, requestId, text, signal: extra?.signal });
+      if (!result.ok) return failure(result.code, { requestId });
       return asText({ accepted: true, sessionId, requestId });
+    },
+  );
+
+  server.registerTool(
+    "dsh_desktop_execute",
+    {
+      description: "Submit one task to a configured DSH desktop executor; no polling or retry.",
+      inputSchema: { executorId: idSchema, requestId: idSchema, task: textSchema },
+    },
+    async ({ executorId, requestId, task }, extra) => {
+      const result = await executeDesktop({ ...desktop, executorId, requestId, task, signal: extra?.signal });
+      return result.ok ? executionText(result) : failure(result.code);
+    },
+  );
+
+  server.registerTool(
+    "dsh_desktop_result",
+    {
+      description: "Query one DSH desktop execution; report only when completed. No polling or retry.",
+      inputSchema: { executorId: idSchema, requestId: idSchema },
+    },
+    async ({ executorId, requestId }, extra) => {
+      const result = await resultDesktop({ ...desktop, executorId, requestId, signal: extra?.signal });
+      return result.ok ? executionText(result) : failure(result.code);
     },
   );
 }

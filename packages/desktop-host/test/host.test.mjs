@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto";
 import { createConnection, createServer as createNetServer } from "node:net";
 import { test } from "node:test";
 
+import { createDesktopExecution } from "../execution.mjs";
 import { apply, inject, name } from "../index.mjs";
 
 const SESSION_ID = "session-alpha.1:beta";
@@ -67,7 +68,7 @@ async function waitForClosed(port) {
   throw new Error(`host still listening on 127.0.0.1:${port}`);
 }
 
-function makeContext(prompt) {
+function makeContext(prompt, extras = {}) {
   const disposers = [];
   let disposal;
   let effectCalls = 0;
@@ -92,15 +93,19 @@ function makeContext(prompt) {
     },
   };
 
+  const { sessionController: extraSessionController, ...rest } = extras;
+  Object.assign(ctx, rest);
+  Object.assign(ctx.sessionController, extraSessionController);
+
   Object.defineProperty(ctx, "effectCalls", { get: () => effectCalls });
   Object.defineProperty(ctx, "disposerCount", { get: () => disposers.length });
   return ctx;
 }
 
-async function startHost(prompt, config = {}) {
+async function startHost(prompt, config = {}, extras = {}) {
   const port = config.port ?? (await freePort());
   const authToken = config.token ?? token();
-  const ctx = makeContext(prompt);
+  const ctx = makeContext(prompt, extras);
   await apply(ctx, {
     port,
     token: authToken,
@@ -118,7 +123,8 @@ async function post(port, authToken, body, options = {}) {
     ...options.headers,
   };
   const method = options.method ?? "POST";
-  const response = await fetch(`http://127.0.0.1:${port}/v1/messages`, {
+  const path = options.path ?? "/v1/messages";
+  const response = await fetch(`http://127.0.0.1:${port}${path}`, {
     method,
     headers,
     ...(method === "GET" || method === "HEAD"
@@ -141,6 +147,125 @@ function standardBody(overrides = {}) {
     requestId: "request-1",
     text: "Continue with the next step.",
     ...overrides,
+  };
+}
+
+const WORKSPACE_ID = "workspace-1";
+const EXECUTOR_ID = "executor-1";
+const EXECUTOR_SESSION_ID = "session-exec.1";
+
+function executorConfig(overrides = {}) {
+  return {
+    id: EXECUTOR_ID,
+    workspaceId: WORKSPACE_ID,
+    sessionId: EXECUTOR_SESSION_ID,
+    ...overrides,
+  };
+}
+
+function executeBody(overrides = {}) {
+  return {
+    executorId: EXECUTOR_ID,
+    requestId: "exec-request-1",
+    task: "Run the desktop task.",
+    ...overrides,
+  };
+}
+
+function resultBody(overrides = {}) {
+  return {
+    executorId: EXECUTOR_ID,
+    requestId: "exec-request-1",
+    ...overrides,
+  };
+}
+
+function runningEvents(rpcId, turn = 1, startSeq = 0) {
+  return [
+    { seq: startSeq, type: "turn/start", data: { turn } },
+    {
+      seq: startSeq + 1,
+      type: "user/message",
+      data: {
+        turn,
+        step: 1,
+        source: { kind: "user", rpcId },
+        content: [{ type: "text", text: "desktop task" }],
+      },
+    },
+  ];
+}
+
+function completedEvents(rpcId, report, turn = 1, startSeq = 0) {
+  return [
+    ...runningEvents(rpcId, turn, startSeq),
+    {
+      seq: startSeq + 2,
+      type: "assistant/message",
+      data: {
+        turn,
+        step: 1,
+        message: { content: [{ type: "text", text: report }] },
+      },
+    },
+    {
+      seq: startSeq + 3,
+      type: "turn/end",
+      data: { turn, reason: { kind: "completed" } },
+    },
+  ];
+}
+
+function failedEvents(rpcId, nativeReason, turn = 1, startSeq = 0) {
+  return [
+    ...runningEvents(rpcId, turn, startSeq),
+    {
+      seq: startSeq + 2,
+      type: "turn/end",
+      data: { turn, reason: { kind: nativeReason } },
+    },
+  ];
+}
+
+function removedQueueEvents(rpcId) {
+  const message = { source: { kind: "user", rpcId } };
+  return [
+    {
+      seq: 0,
+      type: "agent/inbox/spliced",
+      data: { target: "next-turn", start: 0, removedCount: 0, inserted: [message] },
+    },
+    {
+      seq: 1,
+      type: "agent/inbox/spliced",
+      data: { target: "next-turn", start: 0, removedCount: 1, inserted: [] },
+    },
+  ];
+}
+
+function executionStubs() {
+  return {
+    workspaceRegistry: {
+      async get(workspaceId) {
+        return workspaceId === WORKSPACE_ID
+          ? { id: workspaceId, sessionIds: [EXECUTOR_SESSION_ID] }
+          : null;
+      },
+    },
+    sessionQuery: {
+      async observeSession(sessionId) {
+        return { header: { id: sessionId }, events: [] };
+      },
+    },
+    sessionController: {
+      async state(request) {
+        assert.equal(request.sessionId, EXECUTOR_SESSION_ID);
+        return { running: false, queue: [], pendingInput: [] };
+      },
+      async create() {
+        throw new Error("an existing executor session must be reused");
+      },
+    },
   };
 }
 
@@ -520,6 +645,627 @@ test("async dispose drains pending admission, refuses new ones, and reuses the p
   assert.equal(again.status, 200);
 });
 
+test("does not expose execution routes unless executors are configured", async (t) => {
+  let calls = 0;
+  const prompt = async () => {
+    calls += 1;
+    return { accepted: true };
+  };
+  const { port, token: authToken, ctx } = await startHost(prompt);
+  t.after(() => ctx.dispose());
+
+  for (const [path, body] of [
+    ["/v1/execute", executeBody()],
+    ["/v1/result", resultBody()],
+  ]) {
+    const response = await post(port, authToken, body, { path });
+    assert.equal(response.status, 404);
+    assert.deepEqual(response.body, { error: { code: "NOT_FOUND" } });
+  }
+
+  const empty = await startHost(prompt, { executors: [] });
+  t.after(() => empty.ctx.dispose());
+  const notOptedIn = await post(empty.port, empty.token, executeBody(), {
+    path: "/v1/execute",
+  });
+  assert.equal(notOptedIn.status, 404);
+  assert.deepEqual(notOptedIn.body, { error: { code: "NOT_FOUND" } });
+  assert.equal(calls, 0);
+});
+
+test("execution routes isolate auth, paths, content, and strict bodies", async (t) => {
+  let calls = 0;
+  const { port, token: authToken, ctx } = await startHost(
+    async () => {
+      calls += 1;
+      return { accepted: true };
+    },
+    { executors: [executorConfig()] },
+    executionStubs(),
+  );
+  t.after(() => ctx.dispose());
+
+  const cases = [
+    [await post(port, undefined, executeBody(), { path: "/v1/execute", body: "{" }), 401, "UNAUTHORIZED"],
+    [await post(port, "b".repeat(64), executeBody(), { path: "/v1/result" }), 401, "UNAUTHORIZED"],
+    [await post(port, authToken, executeBody(), { path: "/v1/execute", method: "GET" }), 404, "NOT_FOUND"],
+    [await post(port, authToken, executeBody(), { path: "/v1/execute/" }), 404, "NOT_FOUND"],
+    [await post(port, authToken, executeBody(), { path: "/v1/execute?retry=1" }), 404, "NOT_FOUND"],
+    [await post(port, authToken, resultBody(), { path: "/v1/result/extra" }), 404, "NOT_FOUND"],
+    [await post(port, authToken, executeBody(), { path: "/v1/execute", headers: { "content-type": "text/plain" } }), 400, "INVALID_REQUEST"],
+    [await post(port, authToken, executeBody(), { path: "/v1/execute", body: "{" }), 400, "INVALID_REQUEST"],
+    [await post(port, authToken, executeBody({ extra: true }), { path: "/v1/execute" }), 400, "INVALID_REQUEST"],
+    [await post(port, authToken, standardBody(), { path: "/v1/execute" }), 400, "INVALID_REQUEST"],
+    [await post(port, authToken, executeBody(), { path: "/v1/result" }), 400, "INVALID_REQUEST"],
+    [await post(port, authToken, executeBody({ task: "   " }), { path: "/v1/execute" }), 400, "INVALID_REQUEST"],
+    [await post(port, authToken, executeBody({ task: "x".repeat(8193) }), { path: "/v1/execute" }), 400, "INVALID_REQUEST"],
+    [await post(port, authToken, resultBody({ requestId: "r".repeat(129) }), { path: "/v1/result" }), 400, "INVALID_REQUEST"],
+    [await post(port, authToken, executeBody({ requestId: "exec-request-1\n" }), { path: "/v1/execute" }), 400, "INVALID_REQUEST"],
+    [await post(port, authToken, executeBody({ executorId: "executor-1\n" }), { path: "/v1/execute" }), 400, "INVALID_REQUEST"],
+    [await post(port, authToken, executeBody({ executorId: "not-configured" }), { path: "/v1/execute" }), 403, "EXECUTOR_NOT_ALLOWED"],
+    [await post(port, authToken, executeBody(), { path: "/v1/execute", body: JSON.stringify(executeBody()).padEnd(70000, " ") }), 413, "PAYLOAD_TOO_LARGE"],
+  ];
+
+  for (const [response, status, code] of cases) {
+    assert.equal(response.status, status);
+    assert.deepEqual(response.body, { error: { code } });
+  }
+  assert.equal(calls, 0);
+});
+
+test("submits and observes an executor without widening send access", async (t) => {
+  const calls = [];
+  const { port, token: authToken, ctx } = await startHost(
+    async (request) => {
+      calls.push(request);
+      return { accepted: true };
+    },
+    { executors: [executorConfig()] },
+    executionStubs(),
+  );
+  t.after(() => ctx.dispose());
+
+  const submitted = await post(port, authToken, executeBody(), { path: "/v1/execute" });
+  assert.equal(submitted.status, 200);
+  assert.equal(submitted.body.executorId, EXECUTOR_ID);
+  assert.equal(submitted.body.sessionId, EXECUTOR_SESSION_ID);
+  assert.equal(submitted.body.requestId, "exec-request-1");
+  assert.equal(submitted.body.state, "unknown");
+  assert.equal(Object.hasOwn(submitted.body, "report"), false);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].requestId, "dsh-desktop-exec-v1:exec-request-1");
+  assert.equal(calls[0].sessionId, EXECUTOR_SESSION_ID);
+  assert.deepEqual(calls[0].content, [{ type: "text", text: "Run the desktop task." }]);
+  assert.equal(calls[0].mode, "queue");
+
+  const observed = await post(port, authToken, resultBody(), { path: "/v1/result" });
+  assert.equal(observed.status, 200);
+  assert.equal(observed.body.executorId, EXECUTOR_ID);
+  assert.equal(observed.body.requestId, "exec-request-1");
+  assert.equal(observed.body.state, "unknown");
+  assert.equal(Object.hasOwn(observed.body, "report"), false);
+  assert.equal(calls.length, 1);
+
+  const executorSend = await post(
+    port,
+    authToken,
+    standardBody({ sessionId: EXECUTOR_SESSION_ID, requestId: "send-executor" }),
+  );
+  assert.equal(executorSend.status, 403);
+  assert.deepEqual(executorSend.body, { error: { code: "SESSION_NOT_ALLOWED" } });
+  assert.equal(calls.length, 1);
+
+  const send = await post(port, authToken, standardBody({ requestId: "legacy-still-sends" }));
+  assert.equal(send.status, 200);
+  assert.deepEqual(send.body, {
+    accepted: true,
+    sessionId: SESSION_ID,
+    requestId: "legacy-still-sends",
+  });
+  assert.equal(calls.length, 2);
+
+  const wrongExecutor = await post(
+    port,
+    authToken,
+    executeBody({ executorId: SESSION_ID, requestId: "exec-via-send-id" }),
+    { path: "/v1/execute" },
+  );
+  assert.equal(wrongExecutor.status, 403);
+  assert.deepEqual(wrongExecutor.body, { error: { code: "EXECUTOR_NOT_ALLOWED" } });
+  assert.equal(calls.length, 2);
+});
+
+test("permits an empty send allowlist only when executors are configured", async (t) => {
+  let calls = 0;
+  const { port, token: authToken, ctx } = await startHost(
+    async () => {
+      calls += 1;
+      return { accepted: true };
+    },
+    { allowedSessionIds: [], executors: [executorConfig()] },
+    executionStubs(),
+  );
+  t.after(() => ctx.dispose());
+
+  const send = await post(port, authToken, standardBody());
+  assert.equal(send.status, 403);
+  assert.deepEqual(send.body, { error: { code: "SESSION_NOT_ALLOWED" } });
+  assert.equal(calls, 0);
+
+  const executed = await post(port, authToken, executeBody(), { path: "/v1/execute" });
+  assert.equal(executed.status, 200);
+  assert.equal(executed.body.state, "unknown");
+  assert.equal(calls, 1);
+});
+
+test("requires execution services at call time, not host startup", async (t) => {
+  let calls = 0;
+  const { port, token: authToken, ctx } = await startHost(
+    async () => {
+      calls += 1;
+      return { accepted: true };
+    },
+    { executors: [executorConfig()] },
+  );
+  t.after(() => ctx.dispose());
+
+  const unavailable = await post(port, authToken, executeBody(), { path: "/v1/execute" });
+  assert.equal(unavailable.status, 502);
+  assert.deepEqual(unavailable.body, { error: { code: "EXECUTION_UNAVAILABLE" } });
+  assert.equal(JSON.stringify(unavailable.body).includes("workspaceRegistry"), false);
+  assert.equal(calls, 0);
+
+  const send = await post(port, authToken, standardBody({ requestId: "still-legacy" }));
+  assert.equal(send.status, 200);
+  assert.equal(calls, 1);
+});
+
+test("replays prior native admission without delivery after restart", async (t) => {
+  let calls = 0;
+  const prefix = "dsh-desktop-exec-v1:";
+  let events = completedEvents(`${prefix}exec-request-1`, "prior report");
+  const stubs = executionStubs();
+  stubs.sessionQuery.observeSession = async (sessionId) => ({
+    header: { id: sessionId },
+    events,
+    [Symbol.dispose]() {},
+  });
+  const { port, token: authToken, ctx } = await startHost(
+    async () => {
+      calls += 1;
+      return { accepted: true };
+    },
+    { executors: [executorConfig()] },
+    stubs,
+  );
+  t.after(() => ctx.dispose());
+
+  const prior = await post(port, authToken, executeBody(), { path: "/v1/execute" });
+  assert.equal(prior.status, 200);
+  assert.equal(prior.body.state, "completed");
+  assert.equal(prior.body.turn, 1);
+  assert.equal(prior.body.report, "prior report");
+  assert.equal(calls, 0);
+
+  events = failedEvents(`${prefix}exec-request-2`, "error");
+  const failed = await post(
+    port,
+    authToken,
+    executeBody({ requestId: "exec-request-2" }),
+    { path: "/v1/execute" },
+  );
+  assert.equal(failed.status, 200);
+  assert.equal(failed.body.state, "failed");
+  assert.equal(failed.body.reason, "error");
+  assert.equal(calls, 0);
+});
+
+test("does not resend an admission whose queue evidence was removed", async (t) => {
+  let calls = 0;
+  const prefix = "dsh-desktop-exec-v1:";
+  const stubs = executionStubs();
+  stubs.sessionQuery.observeSession = async (sessionId) => ({
+    header: { id: sessionId },
+    events: removedQueueEvents(`${prefix}exec-request-1`),
+    [Symbol.dispose]() {},
+  });
+  const { port, token: authToken, ctx } = await startHost(
+    async () => {
+      calls += 1;
+      return { accepted: true };
+    },
+    { executors: [executorConfig()] },
+    stubs,
+  );
+  t.after(() => ctx.dispose());
+
+  const submitted = await post(port, authToken, executeBody(), { path: "/v1/execute" });
+  assert.equal(submitted.status, 200);
+  assert.equal(submitted.body.state, "unknown");
+  assert.equal(submitted.body.reason, "ADMISSION_UNCONFIRMED");
+  assert.equal(calls, 0);
+
+  const observed = await post(port, authToken, resultBody(), { path: "/v1/result" });
+  assert.equal(observed.status, 200);
+  assert.equal(observed.body.state, "unknown");
+  assert.equal(observed.body.reason, "ADMISSION_UNCONFIRMED");
+  assert.equal(calls, 0);
+});
+
+test("cold native state cannot bypass durable ordinary queued input", async () => {
+  let calls = 0;
+  let observations = 0;
+  const stubs = executionStubs();
+  stubs.sessionQuery.observeSession = async (sessionId) => {
+    observations += 1;
+    return {
+      header: { id: sessionId },
+      events: [
+        {
+          seq: 0,
+          type: "agent/inbox/spliced",
+          data: {
+            target: "next-turn",
+            start: 0,
+            removedCount: 0,
+            inserted: [
+              {
+                source: {
+                  kind: "user",
+                  rpcId: "dsh-desktop-exec-v1:another-user-request",
+                },
+              },
+            ],
+          },
+        },
+      ],
+      [Symbol.dispose]() {},
+    };
+  };
+  // Native state reports a cold session even though the durable inbox holds
+  // another user's ordinary request.
+  stubs.sessionController.state = async () => ({
+    active: false,
+    running: false,
+    queue: null,
+  });
+  const execution = createDesktopExecution(
+    stubs,
+    [executorConfig()],
+    async () => {
+      calls += 1;
+      return true;
+    },
+  );
+
+  const busy = await execution.submit({
+    executorId: EXECUTOR_ID,
+    requestId: "exec-request-1",
+    task: "Run the desktop task.",
+  });
+  assert.equal(busy.status, 429);
+  assert.deepEqual(busy.body, { error: { code: "BUSY" } });
+  assert.equal(calls, 0);
+  assert.equal(observations, 1);
+});
+
+test("a historical result cannot overwrite the active request", async () => {
+  const prefix = "dsh-desktop-exec-v1:";
+  const requestA = "stale-result-a";
+  const requestB = "stale-result-b";
+  const completedA = completedEvents(`${prefix}${requestA}`, "A report");
+  let events = [];
+  const deliveries = [];
+  const stubs = executionStubs();
+  stubs.sessionQuery.observeSession = async (sessionId) => ({
+    header: { id: sessionId },
+    events,
+    [Symbol.dispose]() {},
+  });
+  const execution = createDesktopExecution(
+    stubs,
+    [executorConfig()],
+    async (_sessionId, rpcId, task) => {
+      deliveries.push({ rpcId, task });
+      if (rpcId === `${prefix}${requestA}`) {
+        events = runningEvents(rpcId);
+      } else if (rpcId === `${prefix}${requestB}`) {
+        events = [...completedA, ...runningEvents(rpcId, 2, 10)];
+      }
+      return true;
+    },
+  );
+
+  const submittedA = await execution.submit({
+    executorId: EXECUTOR_ID,
+    requestId: requestA,
+    task: "request A",
+  });
+  assert.equal(submittedA.status, 200);
+  assert.equal(submittedA.body.state, "running");
+
+  events = completedA;
+  const completed = await execution.result({
+    executorId: EXECUTOR_ID,
+    requestId: requestA,
+  });
+  assert.equal(completed.status, 200);
+  assert.equal(completed.body.state, "completed");
+  assert.equal(completed.body.report, "A report");
+
+  const submittedB = await execution.submit({
+    executorId: EXECUTOR_ID,
+    requestId: requestB,
+    task: "request B",
+  });
+  assert.equal(submittedB.status, 200);
+  assert.equal(submittedB.body.state, "running");
+
+  const historical = await execution.result({
+    executorId: EXECUTOR_ID,
+    requestId: requestA,
+  });
+  assert.equal(historical.status, 200);
+  assert.equal(historical.body.state, "completed");
+  assert.equal(historical.body.report, "A report");
+
+  const replayedB = await execution.submit({
+    executorId: EXECUTOR_ID,
+    requestId: requestB,
+    task: "request B",
+  });
+  assert.equal(replayedB.status, 200);
+  assert.equal(replayedB.body.state, "running");
+  assert.equal(deliveries.length, 2);
+});
+
+test("admits a new request after an unpolled completion but rejects a running prior", async () => {
+  const prefix = "dsh-desktop-exec-v1:";
+  const requestOne = "unpolled-r1";
+  const requestTwo = "unpolled-r2";
+  const requestThree = "unpolled-r3";
+  const runningOne = runningEvents(`${prefix}${requestOne}`);
+  const completedOne = completedEvents(`${prefix}${requestOne}`, "R1 report");
+  let events = [];
+  let running = false;
+  const deliveries = [];
+  const stubs = executionStubs();
+  stubs.sessionQuery.observeSession = async (sessionId) => ({
+    header: { id: sessionId },
+    events,
+    [Symbol.dispose]() {},
+  });
+  stubs.sessionController.state = async () => ({
+    running,
+    queue: [],
+    pendingInput: [],
+  });
+  const execution = createDesktopExecution(
+    stubs,
+    [executorConfig()],
+    async (_sessionId, rpcId, task) => {
+      deliveries.push({ rpcId, task });
+      if (rpcId === `${prefix}${requestOne}`) {
+        events = runningOne;
+        running = true;
+      } else if (rpcId === `${prefix}${requestTwo}`) {
+        events = [
+          ...completedOne,
+          ...runningEvents(`${prefix}${requestTwo}`, 2, 10),
+        ];
+        running = true;
+      }
+      return true;
+    },
+  );
+
+  const first = await execution.submit({
+    executorId: EXECUTOR_ID,
+    requestId: requestOne,
+    task: "first task",
+  });
+  assert.equal(first.status, 200);
+  assert.equal(first.body.state, "running");
+
+  // R1 finishes, but its caller never polls /v1/result.
+  events = completedOne;
+  running = false;
+
+  const second = await execution.submit({
+    executorId: EXECUTOR_ID,
+    requestId: requestTwo,
+    task: "second task",
+  });
+  assert.equal(second.status, 200);
+  assert.equal(second.body.state, "running");
+  assert.equal(deliveries.length, 2);
+  assert.equal(deliveries[1].rpcId, `${prefix}${requestTwo}`);
+
+  // A genuinely running prior still rejects a distinct request as busy.
+  const third = await execution.submit({
+    executorId: EXECUTOR_ID,
+    requestId: requestThree,
+    task: "third task",
+  });
+  assert.equal(third.status, 429);
+  assert.deepEqual(third.body, { error: { code: "BUSY" } });
+  assert.equal(deliveries.length, 2);
+});
+
+test("the first new submission owns the mutex across prior reconciliation", async () => {
+  const prefix = "dsh-desktop-exec-v1:";
+  const requestOne = "mutex-r1";
+  const requestTwo = "mutex-r2";
+  const requestThree = "mutex-r3";
+  const runningOne = runningEvents(`${prefix}${requestOne}`);
+  const completedOne = completedEvents(`${prefix}${requestOne}`, "R1 report");
+  const gate = deferred();
+  const entered = deferred();
+  let blockObserve = false;
+  let events = [];
+  let running = false;
+  const deliveries = [];
+  const stubs = executionStubs();
+  stubs.sessionQuery.observeSession = async (sessionId) => {
+    if (blockObserve) {
+      blockObserve = false;
+      entered.resolve();
+      await gate.promise;
+    }
+    return { header: { id: sessionId }, events, [Symbol.dispose]() {} };
+  };
+  stubs.sessionController.state = async () => ({
+    running,
+    queue: [],
+    pendingInput: [],
+  });
+  const execution = createDesktopExecution(
+    stubs,
+    [executorConfig()],
+    async (_sessionId, rpcId, task) => {
+      deliveries.push({ rpcId, task });
+      if (rpcId === `${prefix}${requestOne}`) {
+        events = runningOne;
+        running = true;
+      } else if (rpcId === `${prefix}${requestTwo}`) {
+        events = [
+          ...completedOne,
+          ...runningEvents(`${prefix}${requestTwo}`, 2, 10),
+        ];
+        running = true;
+      }
+      return true;
+    },
+  );
+
+  const first = await execution.submit({
+    executorId: EXECUTOR_ID,
+    requestId: requestOne,
+    task: "first task",
+  });
+  assert.equal(first.status, 200);
+  assert.equal(first.body.state, "running");
+
+  events = completedOne;
+  running = false;
+  blockObserve = true;
+
+  const second = execution.submit({
+    executorId: EXECUTOR_ID,
+    requestId: requestTwo,
+    task: "second task",
+  });
+  await entered.promise;
+
+  // A distinct concurrent submission sees the reconciliation in flight.
+  const third = await execution.submit({
+    executorId: EXECUTOR_ID,
+    requestId: requestThree,
+    task: "third task",
+  });
+  assert.equal(third.status, 429);
+  assert.deepEqual(third.body, { error: { code: "BUSY" } });
+  assert.equal(deliveries.length, 1);
+
+  // Same-ID duplicates coalesce on the first new submission's operation.
+  const duplicate = execution.submit({
+    executorId: EXECUTOR_ID,
+    requestId: requestTwo,
+    task: "second task",
+  });
+  gate.resolve();
+
+  const [one, two] = await Promise.all([second, duplicate]);
+  assert.equal(one.status, 200);
+  assert.equal(two.status, 200);
+  assert.deepEqual(two.body, one.body);
+  assert.equal(deliveries.length, 2);
+  assert.equal(deliveries[1].rpcId, `${prefix}${requestTwo}`);
+});
+
+test("moved or detached sessions cannot replay cached terminal reports", async () => {
+  const prefix = "dsh-desktop-exec-v1:";
+  const requestId = "detached-report";
+  const report = "cached secret report";
+  const completed = completedEvents(`${prefix}${requestId}`, report);
+  let events = [];
+  let member = true;
+  let exists = true;
+  const stubs = executionStubs();
+  stubs.workspaceRegistry.get = async (workspaceId) =>
+    workspaceId === WORKSPACE_ID
+      ? {
+          id: workspaceId,
+          sessionIds: member ? [EXECUTOR_SESSION_ID] : [],
+        }
+      : null;
+  stubs.sessionQuery.observeSession = async (sessionId) => {
+    if (!exists) {
+      const error = new Error("session not found");
+      error.code = "SESSION_QUERY_SESSION_NOT_FOUND";
+      throw error;
+    }
+    return { header: { id: sessionId }, events, [Symbol.dispose]() {} };
+  };
+  const execution = createDesktopExecution(
+    stubs,
+    [executorConfig()],
+    async (_sessionId, rpcId) => {
+      if (rpcId === `${prefix}${requestId}`) events = completed;
+      return true;
+    },
+  );
+
+  const submitted = await execution.submit({
+    executorId: EXECUTOR_ID,
+    requestId,
+    task: "detached task",
+  });
+  assert.equal(submitted.status, 200);
+  assert.equal(submitted.body.state, "completed");
+  assert.equal(submitted.body.report, report);
+
+  // The session still exists but is detached from the bound workspace.
+  member = false;
+  const detachedResult = await execution.result({
+    executorId: EXECUTOR_ID,
+    requestId,
+  });
+  assert.equal(detachedResult.status, 403);
+  assert.deepEqual(detachedResult.body, {
+    error: { code: "SESSION_NOT_ALLOWED" },
+  });
+  assert.equal(JSON.stringify(detachedResult.body).includes(report), false);
+
+  const detachedSubmit = await execution.submit({
+    executorId: EXECUTOR_ID,
+    requestId,
+    task: "detached task",
+  });
+  assert.equal(detachedSubmit.status, 403);
+  assert.equal(JSON.stringify(detachedSubmit.body).includes(report), false);
+
+  // A session that no longer exists is likewise denied cached replay.
+  exists = false;
+  const missingResult = await execution.result({
+    executorId: EXECUTOR_ID,
+    requestId,
+  });
+  assert.equal(missingResult.status, 404);
+  assert.deepEqual(missingResult.body, {
+    error: { code: "SESSION_NOT_FOUND" },
+  });
+  assert.equal(JSON.stringify(missingResult.body).includes(report), false);
+
+  const missingSubmit = await execution.submit({
+    executorId: EXECUTOR_ID,
+    requestId,
+    task: "detached task",
+  });
+  assert.equal(missingSubmit.status, 404);
+  assert.equal(JSON.stringify(missingSubmit.body).includes(report), false);
+});
+
 test("requires explicit valid configuration", async () => {
   const valid = {
     port: 17373,
@@ -545,8 +1291,14 @@ test("requires explicit valid configuration", async () => {
     { ...valid, token: "g".repeat(64) },
     { ...valid, token: 42 },
     { ...valid, allowedSessionIds: [] },
+    { ...valid, allowedSessionIds: [], executors: [] },
     { ...valid, allowedSessionIds: ["bad session"] },
     { ...valid, allowedSessionIds: "session-1" },
+    { ...valid, executors: "executor-1" },
+    { ...valid, executors: [null] },
+    { ...valid, executors: [{ id: EXECUTOR_ID, workspaceId: WORKSPACE_ID }] },
+    { ...valid, executors: [executorConfig({ sessionId: SESSION_ID })] },
+    { ...valid, allowedSessionIds: [], executors: [executorConfig({ sessionId: "bad session" })] },
   ];
 
   for (const config of invalid) {

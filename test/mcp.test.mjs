@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { resolveWindowsShell } from "../src/windows-shell.mjs";
-import { desktopConfig } from "../src/desktop-client.mjs";
+import { desktopConfig, resultDesktop } from "../src/desktop-client.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const server = path.join(here, "..", "bin", "mcp.mjs");
@@ -619,5 +619,368 @@ test("desktop send bypasses NODE_USE_ENV_PROXY and HTTP_PROXY", { timeout: 30000
     await proxy.close();
     await direct.close();
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("desktop execution registers both tools and forwards exact additive bodies", { timeout: 30000 }, async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "dsh-desktop-execute-"));
+  const requests = [];
+  const mock = await startLoopback(async (req, res) => {
+    const body = JSON.parse(await requestBody(req));
+    requests.push({ method: req.method, url: req.url, headers: req.headers, body });
+    const envelope = {
+      executorId: body.executorId,
+      sessionId: "executor.session-1",
+      requestId: body.requestId,
+      unexpected: "must not be forwarded",
+    };
+    res.writeHead(200, { "content-type": "application/json" });
+    if (req.url === "/v1/execute") {
+      res.end(JSON.stringify({ ...envelope, state: "queued", turn: 1, reason: "TASK_QUEUED" }));
+      return;
+    }
+    res.end(
+      JSON.stringify({
+        ...envelope,
+        state: "completed",
+        turn: 2,
+        reason: "TURN_COMPLETED",
+        report: "final textual report",
+      }),
+    );
+  });
+  const client = await connectMcp(desktopEnv(root, mock.url, desktopToken));
+  try {
+    const tools = await client.listTools();
+    assert.equal(tools.tools.length, 13);
+    const names = tools.tools.map((tool) => tool.name);
+    for (const name of ["dsh_desktop_send", "dsh_desktop_execute", "dsh_desktop_result"]) {
+      assert.ok(names.includes(name), `missing ${name}`);
+    }
+
+    const executed = await client.callTool({
+      name: "dsh_desktop_execute",
+      arguments: { executorId: "executor.one", requestId: "req-execute-1", task: "do the work" },
+    });
+    assert.notEqual(executed.isError, true);
+    assert.deepEqual(parse(executed), {
+      executorId: "executor.one",
+      sessionId: "executor.session-1",
+      requestId: "req-execute-1",
+      state: "queued",
+      turn: 1,
+      reason: "TASK_QUEUED",
+    });
+
+    const observed = await client.callTool({
+      name: "dsh_desktop_result",
+      arguments: { executorId: "executor.one", requestId: "req-execute-1" },
+    });
+    assert.notEqual(observed.isError, true);
+    assert.deepEqual(parse(observed), {
+      executorId: "executor.one",
+      sessionId: "executor.session-1",
+      requestId: "req-execute-1",
+      state: "completed",
+      turn: 2,
+      reason: "TURN_COMPLETED",
+      report: "final textual report",
+    });
+
+    assert.equal(requests.length, 2);
+    assert.equal(requests[0].method, "POST");
+    assert.equal(requests[0].url, "/v1/execute");
+    assert.equal(requests[0].headers.authorization, `Bearer ${desktopToken}`);
+    assert.match(requests[0].headers["content-type"], /^application\/json/);
+    assert.deepEqual(requests[0].body, {
+      executorId: "executor.one",
+      requestId: "req-execute-1",
+      task: "do the work",
+    });
+    assert.equal(requests[1].method, "POST");
+    assert.equal(requests[1].url, "/v1/result");
+    assert.equal(requests[1].headers.authorization, `Bearer ${desktopToken}`);
+    assert.deepEqual(requests[1].body, {
+      executorId: "executor.one",
+      requestId: "req-execute-1",
+    });
+
+    for (const result of [executed, observed]) {
+      const text = result.content[0].text;
+      assert.equal(text.includes(desktopToken), false);
+      assert.equal(text.includes(mock.url), false);
+      assert.equal(text.includes("unexpected"), false);
+      assert.ok(Buffer.byteLength(text, "utf8") <= 8192);
+    }
+  } finally {
+    await client.close();
+    await mock.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("desktop result rejects invalid completed reports and hides reports for other states", { timeout: 30000 }, async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "dsh-desktop-bounded-"));
+  const requests = [];
+  const mock = await startLoopback(async (req, res) => {
+    const body = JSON.parse(await requestBody(req));
+    requests.push({ url: req.url, body });
+    const envelope = {
+      executorId: body.executorId,
+      sessionId: "executor.session-2",
+      requestId: body.requestId,
+    };
+    res.writeHead(200, { "content-type": "application/json" });
+    if (body.requestId === "req-large") {
+      res.end(JSON.stringify({ ...envelope, state: "completed", turn: 4, report: "x".repeat(5000) }));
+      return;
+    }
+    if (body.requestId === "req-missing") {
+      res.end(JSON.stringify({ ...envelope, state: "completed", turn: 4 }));
+      return;
+    }
+    if (body.requestId === "req-whitespace") {
+      res.end(JSON.stringify({ ...envelope, state: "completed", turn: 4, report: " \n\t " }));
+      return;
+    }
+    if (body.requestId === "req-empty") {
+      res.end(JSON.stringify({ ...envelope, state: "completed", turn: 4, report: "" }));
+      return;
+    }
+    if (body.requestId === "req-failed") {
+      res.end(
+        JSON.stringify({
+          ...envelope,
+          state: "failed",
+          turn: 3,
+          reason: "aborted",
+          report: "must not leak",
+        }),
+      );
+      return;
+    }
+    res.end(JSON.stringify({ ...envelope, state: "completed", report: "x".repeat(9000) }));
+  });
+  const client = await connectMcp(desktopEnv(root, mock.url, desktopToken));
+  try {
+    for (const requestId of ["req-large", "req-missing", "req-whitespace", "req-empty"]) {
+      const invalid = await client.callTool({
+        name: "dsh_desktop_result",
+        arguments: { executorId: "executor.two", requestId },
+      });
+      assert.equal(invalid.isError, true, `${requestId} must fail`);
+      assert.deepEqual(parse(invalid), { error: { code: "RESULT_UNCONFIRMED" } });
+      assert.equal(invalid.content[0].text.includes(desktopToken), false);
+      assert.equal(invalid.content[0].text.includes(mock.url), false);
+    }
+
+    const failed = await client.callTool({
+      name: "dsh_desktop_result",
+      arguments: { executorId: "executor.two", requestId: "req-failed" },
+    });
+    assert.notEqual(failed.isError, true);
+    assert.deepEqual(parse(failed), {
+      executorId: "executor.two",
+      sessionId: "executor.session-2",
+      requestId: "req-failed",
+      state: "failed",
+      turn: 3,
+      reason: "aborted",
+    });
+    assert.equal(failed.content[0].text.includes("must not leak"), false);
+
+    const oversized = await client.callTool({
+      name: "dsh_desktop_result",
+      arguments: { executorId: "executor.two", requestId: "req-oversized" },
+    });
+    assert.equal(oversized.isError, true);
+    assert.deepEqual(parse(oversized), { error: { code: "RESULT_UNCONFIRMED" } });
+    assert.equal(oversized.content[0].text.includes(desktopToken), false);
+    assert.equal(oversized.content[0].text.includes(mock.url), false);
+    assert.equal(requests.length, 6, "each observation must be a single request");
+  } finally {
+    await client.close();
+    await mock.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("desktop execution rejects wrong IDs, malformed sessions, and bad optional fields", { timeout: 30000 }, async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "dsh-desktop-negative-"));
+  const requests = [];
+  const mock = await startLoopback(async (req, res) => {
+    const body = JSON.parse(await requestBody(req));
+    requests.push({ url: req.url, body });
+    const envelope = {
+      executorId: body.executorId,
+      sessionId: "executor.session-3",
+      requestId: body.requestId,
+      state: "completed",
+    };
+    if (body.requestId === "wrong-executor") envelope.executorId = "other-executor";
+    if (body.requestId === "wrong-request") envelope.requestId = "other-request";
+    if (body.requestId === "bad-session") envelope.sessionId = "bad session";
+    if (body.requestId === "bad-state") envelope.state = "done";
+    if (body.requestId === "bad-turn") envelope.turn = 0;
+    if (body.requestId === "bad-reason") envelope.reason = "lowercase";
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify(envelope));
+  });
+  const client = await connectMcp(desktopEnv(root, mock.url, desktopToken));
+  try {
+    const cases = [
+      ["dsh_desktop_execute", "wrong-executor", "DELIVERY_UNCONFIRMED"],
+      ["dsh_desktop_execute", "wrong-request", "DELIVERY_UNCONFIRMED"],
+      ["dsh_desktop_result", "wrong-executor", "RESULT_UNCONFIRMED"],
+      ["dsh_desktop_result", "wrong-request", "RESULT_UNCONFIRMED"],
+      ["dsh_desktop_result", "bad-session", "RESULT_UNCONFIRMED"],
+      ["dsh_desktop_result", "bad-state", "RESULT_UNCONFIRMED"],
+      ["dsh_desktop_result", "bad-turn", "RESULT_UNCONFIRMED"],
+      ["dsh_desktop_result", "bad-reason", "RESULT_UNCONFIRMED"],
+    ];
+    for (const [tool, requestId, code] of cases) {
+      const args = { executorId: "executor.three", requestId };
+      if (tool === "dsh_desktop_execute") args.task = "negative case";
+      const result = await client.callTool({ name: tool, arguments: args });
+      assert.equal(result.isError, true, `${tool} ${requestId} should fail`);
+      assert.deepEqual(parse(result), { error: { code } }, `${tool} ${requestId}`);
+      assert.equal(result.content[0].text.includes("other-"), false);
+      assert.equal(result.content[0].text.includes("bad session"), false);
+    }
+    assert.equal(requests.length, cases.length, "invalid replies must not be retried");
+  } finally {
+    await client.close();
+    await mock.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("desktop execution maps old-host and stable error replies without leaking raw data", { timeout: 30000 }, async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "dsh-desktop-status-"));
+  const requests = [];
+  const mock = await startLoopback(async (req, res) => {
+    const body = JSON.parse(await requestBody(req));
+    requests.push({ url: req.url, body });
+    res.setHeader("content-type", "application/json");
+    if (req.url === "/v1/result") {
+      res.writeHead(404, { "content-type": "text/html" });
+      res.end("<html>/v1/result secret-token</html>");
+      return;
+    }
+    if (body.executorId === "old-host") {
+      res.writeHead(404);
+      res.end('{"error":{"code":"NOT_FOUND"}}');
+      return;
+    }
+    if (body.executorId === "denied") {
+      res.writeHead(403);
+      res.end('{"error":{"code":"EXECUTOR_NOT_ALLOWED"}}');
+      return;
+    }
+    if (body.executorId === "busy") {
+      res.writeHead(429);
+      res.end('{"error":{"code":"BUSY"}}');
+      return;
+    }
+    res.writeHead(502);
+    res.end(
+      JSON.stringify({
+        error: { code: "EXECUTION_UNAVAILABLE" },
+        raw: "http://127.0.0.1:9/private?token=leak",
+      }),
+    );
+  });
+  const client = await connectMcp(desktopEnv(root, mock.url, desktopToken));
+  try {
+    const executeCases = [
+      ["old-host", "NOT_FOUND"],
+      ["denied", "EXECUTOR_NOT_ALLOWED"],
+      ["busy", "BUSY"],
+      ["unavailable", "EXECUTION_UNAVAILABLE"],
+    ];
+    for (const [executorId, code] of executeCases) {
+      const result = await client.callTool({
+        name: "dsh_desktop_execute",
+        arguments: { executorId, requestId: `req-${executorId}`, task: "status case" },
+      });
+      assert.equal(result.isError, true);
+      assert.deepEqual(parse(result), { error: { code } });
+      const text = result.content[0].text;
+      assert.equal(text.includes(desktopToken), false);
+      assert.equal(text.includes("127.0.0.1"), false);
+      assert.equal(text.includes("/v1/"), false);
+    }
+
+    const oldHost = await client.callTool({
+      name: "dsh_desktop_result",
+      arguments: { executorId: "old-host", requestId: "req-old-result" },
+    });
+    assert.equal(oldHost.isError, true);
+    assert.deepEqual(parse(oldHost), { error: { code: "NOT_FOUND" } });
+    assert.equal(oldHost.content[0].text.includes("secret-token"), false);
+    assert.equal(oldHost.content[0].text.includes("/v1/result"), false);
+    assert.equal(requests.length, 5);
+  } finally {
+    await client.close();
+    await mock.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("desktop result cancellation aborts one observation and never retries", { timeout: 30000 }, async () => {
+  const requests = [];
+  let arrived;
+  const reachedServer = new Promise((resolve) => {
+    arrived = resolve;
+  });
+  const mock = await startLoopback(async (req) => {
+    requests.push(req.url);
+    await requestBody(req);
+    arrived();
+    // Leave the response open so the client must abort the observation.
+  });
+  const controller = new AbortController();
+  try {
+    const pending = resultDesktop({
+      port: Number(new URL(mock.url).port),
+      token: desktopToken,
+      executorId: "executor.cancel",
+      requestId: "req-cancel",
+      signal: controller.signal,
+    });
+    await reachedServer;
+    controller.abort();
+    assert.deepEqual(await pending, { ok: false, code: "RESULT_UNCONFIRMED" });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.deepEqual(requests, ["/v1/result"]);
+  } finally {
+    await mock.close();
+  }
+});
+
+test("desktop execution rejects IDs with a terminal newline before any request", { timeout: 30000 }, async () => {
+  const requests = [];
+  const mock = await startLoopback(async (req, res) => {
+    requests.push(req.url);
+    await requestBody(req);
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end("{}");
+  });
+  try {
+    for (const [executorId, requestId] of [
+      ["executor\n", "req-newline"],
+      ["executor", "req-newline\n"],
+    ]) {
+      const result = await resultDesktop({
+        port: Number(new URL(mock.url).port),
+        token: desktopToken,
+        executorId,
+        requestId,
+      });
+      assert.deepEqual(result, { ok: false, code: "INVALID_REQUEST" });
+    }
+    assert.equal(requests.length, 0);
+  } finally {
+    await mock.close();
   }
 });

@@ -1,13 +1,24 @@
 # dsh-desktop-session-host
 
-`dsh-desktop-session-host` is an optional, standalone DSH Cordis plugin that
-accepts messages from the headless MCP bridge and queues them for an authorized
-existing DSH desktop session. DSH may load or resume an existing session upon
-admission; the host makes no promise that it is already open.
+`dsh-desktop-session-host` is an optional, standalone DSH Cordis plugin with two
+separate operations:
 
-The plugin only delivers a message. It does not run a GUI, open Desktop or a
-window, choose or activate a desktop target, create or select a session, execute
-a task, return the assistant's final report, or contact a remote service.
+- **Send, published in 0.1.0:** accepts messages from the headless MCP bridge and
+  queues them for an authorized existing DSH desktop session. DSH may load or
+  resume an existing session upon admission; the host makes no promise that it
+  is already open.
+- **Execution, upcoming:** optional configured executors submit tasks to DSH
+  desktop sessions and expose correlated status and, on completion, the final
+  report.
+
+The published 0.1.0 package supports send only. Execution requires an updated
+host and an updated MCP package when released; it is not available in 0.1.0.
+
+Neither operation runs a GUI, opens Desktop or a window, selects or activates a
+desktop target, or contacts a remote service. Send only delivers a message; it
+does not execute a task or return a final report. Execution submits work to DSH
+and reports DSH-owned state; it performs no desktop UI interaction and changes
+no model, provider, or authentication setting.
 
 It is not part of the root `dsh-headless-mcp` package, its dependency set, or
 its `npm pack` file set. Build and install this directory separately.
@@ -18,7 +29,7 @@ its `npm pack` file set. Build and install this directory separately.
 |---|---|
 | Package name | `dsh-desktop-session-host` |
 | Cordis row ID | `dsh-desktop-session-host` |
-| Startup config | `port`, `token`, non-empty `allowedSessionIds` |
+| Startup config | `port`, `token`, non-empty `allowedSessionIds`; optional `executors` for upcoming execution |
 | Default row state | `disabled: true` |
 
 The package's own `cordis.patch.yml` inserts only the disabled row:
@@ -30,11 +41,16 @@ The package's own `cordis.patch.yml` inserts only the disabled row:
       disabled: true
 ```
 
-It contains no default config. Enabling the row without all three startup
-settings below makes the plugin fail to start. A disabled row starts no listener
-and consumes no port.
+It contains no default config. Enabling the row without all three required
+startup settings below makes the plugin fail to start. `executors` is optional;
+without it, execution is disabled and send behavior is unchanged. A disabled row
+starts no listener and consumes no port.
 
 ## Build and install for DSH Desktop
+
+These instructions install a published host tarball. Execution needs a tarball
+from the release that adds it, plus the matching updated MCP package; a 0.1.0
+host cannot execute tasks.
 
 Close DSH Desktop first, and make sure `$DSH_HOME/profiles/desktop` is already
 initialized. From the repository root, create the tarball:
@@ -78,7 +94,42 @@ Override the same row ID in the desktop profile layer,
 Startup requires all three settings: `port` is an integer from 1 to 65535,
 `token` is exactly 64 hexadecimal characters, and `allowedSessionIds` is a
 non-empty array of valid session IDs. Keep the row ID; it matches the package
-name. Do not enable the row unless you intend to run the loopback listener.
+name. In 0.1.0, use only the send-only config above; `executors` is honored only
+by the updated host. Do not enable the row unless you intend to run the loopback
+listener.
+
+## Optional execution executors
+
+Execution requires at least one configured executor in `executors`; omit the
+field for send-only behavior. Each entry maps a caller-visible executor `id` to
+one registered native workspace and one dedicated session:
+
+```yaml
+- id: dsh-desktop-session-host
+  disabled: false
+  config:
+    port: 17373
+    token: "<dedicated 64-hex-token>"
+    allowedSessionIds:
+      - "<existing-authorized-session-id>"
+    executors:
+      - id: "<executor-id>"
+        workspaceId: "<real-registered-native-workspace-id>"
+        sessionId: "<stable-new-session-id>"
+```
+
+- `id` is the `executorId` used by MCP and HTTP callers. Use a stable,
+  non-secret name.
+- `workspaceId` must be a real native workspace ID that is already registered
+  in DSH. It is not a path or display name, and the host does not create or
+  register a workspace.
+- `sessionId` must be a new session ID created for that worker and kept stable.
+  It is not a per-request ID.
+
+Each entry requires all three fields. Every executor must use a distinct
+session, and no executor session may appear in `allowedSessionIds`. Do not share
+a session between executors or reuse a send-authorized session for execution.
+Replace the placeholders only in the uncommitted profile config.
 
 ## Web smoke (separate from Desktop)
 
@@ -96,10 +147,17 @@ Desktop.
 
 The plugin listens on a local TCP socket at **`127.0.0.1:<port>`**, where `<port>`
 is the configured `port`. It must not bind `0.0.0.0`, a LAN address, a remote
-address, a named pipe, or a Unix socket. It accepts exactly one route:
+address, a named pipe, or a Unix socket. The routes are:
+
+| Route | Operation | Availability |
+|---|---|---|
+| `POST /v1/messages` | Send | 0.1.0, unchanged |
+| `POST /v1/execute` | Submit execution | Upcoming updated host |
+| `POST /v1/result` | Query execution | Upcoming updated host |
+
+All routes use the same local bearer protocol:
 
 ```
-POST /v1/messages
 Content-Type: application/json
 Authorization: Bearer <64-hex-token>
 ```
@@ -110,13 +168,13 @@ The bearer token must match the configured `token` exactly and must be exactly
 config and the MCP client environment only, never in the workspace, a task
 prompt, or a committed file. Do not reuse a model-provider key.
 
-The JSON body is exactly:
+The `/v1/messages` JSON body is unchanged:
 
 ```json
 {"sessionId":"<id>","requestId":"<id>","text":"<message>"}
 ```
 
-Validation rules:
+Send validation rules:
 
 - `sessionId` and `requestId` are 1-128 ASCII characters from `[A-Za-z0-9._:-]`.
 - `text` is nonblank and at most 8192 UTF-8 bytes.
@@ -124,9 +182,27 @@ Validation rules:
 - Extra/missing top-level fields, wrong types, malformed JSON, and unsupported
   content types are invalid.
 
-## Queue receipt and idempotency
+The execution routes use the same authentication and JSON error envelope as
+send:
 
-A successful response is **only an admission receipt**:
+`POST /v1/execute`:
+
+```json
+{"executorId":"<id>","requestId":"<id>","task":"<task>"}
+```
+
+`POST /v1/result`:
+
+```json
+{"executorId":"<id>","requestId":"<id>"}
+```
+
+These are the same fields as the corresponding MCP tools. `executorId` must
+name a configured executor, and `requestId` identifies one execution.
+
+## Send queue receipt and idempotency
+
+A successful send response is **only an admission receipt**:
 
 ```json
 {"accepted":true,"sessionId":"<id>","requestId":"<id>"}
@@ -154,9 +230,58 @@ replay a request, and do not fall back to another transport, session, or local
 execution. A caller may retry later only as an explicit new operation using the
 same pair for the same original intent.
 
+## Execution (upcoming)
+
+Execution requires the updated host and MCP package when released. It is enabled
+only by configured `executors`; a caller cannot address an arbitrary workspace
+or session.
+
+`dsh_desktop_execute` (MCP) and `POST /v1/execute` take `executorId`,
+`requestId`, and `task`. The host creates or reuses the executor's named session
+in the configured workspace and submits the task asynchronously. Submission
+success only means the task was accepted; it is not completion.
+
+`dsh_desktop_result` (MCP) and `POST /v1/result` take `executorId` and
+`requestId` and return exactly one status:
+
+| Status | Meaning |
+|---|---|
+| `queued` | Accepted and waiting to start |
+| `running` | DSH is executing the task |
+| `needs_input` | DSH is waiting for a native approval or user answer |
+| `completed` | Finished; the matching final report is included |
+| `failed` | Execution failed |
+| `conflict` | Correlated conflict; no final report |
+| `unknown` | No known outcome |
+
+Only `completed` returns the final report, and only when it matches the queried
+`executorId` and `requestId`. Other statuses return no final report. A result
+query never starts, retries, or resumes execution.
+
+`needs_input` means DSH is waiting for a native approval or user answer. Handle
+approvals and user answers in DSH; the host and MCP tools never approve, answer,
+or inject input. Then query the same IDs again.
+
+If the network outcome of a submission is uncertain, reuse the same
+`executorId` and `requestId` and query `/v1/result`. Do not resend the task,
+create a new `requestId`, retry automatically, or fall back to another executor,
+session, or transport. The host performs no automatic retry, replay, or
+fallback.
+
+Sessions and outcomes are kept by DSH, not by this host or the MCP client. A
+host restart can lose transient tracking. If that state is absent from DSH's
+log, the result can be `unknown`; do not infer success or failure and do not
+retry under a new ID.
+
+If an interactive extra prompt is mixed into an executor session, the affected
+execution is reported as a correlated `conflict`. No output is returned or
+merged as that task's final report. Execution does not interact with the desktop
+UI: no GUI, window activation, clicks, screenshots, or target selection.
+
 ## Errors
 
-Failures return JSON with only a stable code, never raw exceptions or secrets:
+Send route failures return JSON with only a stable code, never raw exceptions or
+secrets:
 
 ```json
 {"error":{"code":"INVALID_REQUEST"}}
@@ -172,33 +297,58 @@ Failures return JSON with only a stable code, never raw exceptions or secrets:
 | 429 | `BUSY` | In-flight or retained-receipt capacity reached; request was not admitted |
 | 502 | `DELIVERY_FAILED` | Host could not deliver/admit the message |
 
-## Scope and allowlist
+The execution routes use the same bearer authentication and JSON error
+envelope. A rejected request is an error, not a result status. Result statuses
+above are payload values, not HTTP error codes. The `allowedSessionIds` check
+applies only to send; executor authorization comes from the host's `executors`
+config, not `allowedSessionIds`.
 
-`allowedSessionIds` is an exact, per-host list of desktop session IDs. There are
-no wildcards or prefix matches, and an empty or omitted list allows no session.
-Only an allowlisted `sessionId` can receive a message; all others get
+## Scope and authorization
+
+`allowedSessionIds` is an exact, per-host list of desktop session IDs for send.
+There are no wildcards or prefix matches, and an empty or omitted list allows no
+session. Only an allowlisted `sessionId` can receive a message; all others get
 `403 SESSION_NOT_ALLOWED`. The list grants message delivery only. It does not
-grant workspace access, tool approval, target selection, account access, or
-access to any other session.
+grant execution, workspace access, tool approval, target selection, account
+access, or access to any other session.
 
-The caller must name an existing authorized session explicitly. DSH may load or
-resume that session, but the host does not promise it is already open, loaded,
-or focused. The host does not create a session, open or activate Desktop, switch
-the UI, run a GUI, take screenshots, execute the task, or report back with a
-final answer. It is not a remote-control endpoint and is not reachable from
-another machine.
+Execution is separately authorized by `executors`. Each executor's `sessionId`
+must be distinct and must not appear in `allowedSessionIds`; an `executorId`
+cannot name an arbitrary session or workspace.
+
+For send, the caller must name an existing authorized session explicitly. DSH
+may load or resume that session, but the host does not promise it is already
+open, loaded, or focused. For execution, the caller names a configured executor;
+the host creates or reuses only that executor's session in its registered
+workspace. Neither operation opens or activates Desktop, switches the UI, runs a
+GUI, takes screenshots, automates desktop interaction, or reports a desktop
+target. Neither changes the model, provider, or authentication. The host is not
+a remote-control endpoint and is not reachable from another machine.
 
 ## Root MCP configuration
 
-The root MCP server can optionally deliver through this host. Set both variables
-in the MCP client environment:
+The root MCP server can optionally send, and with updated packages execute,
+through this host. Set both variables in the MCP client environment:
 
 ```text
 DSH_DESKTOP_URL=http://127.0.0.1:<port>
 DSH_DESKTOP_TOKEN=<the same dedicated 64-hex token as the host config>
 ```
 
-With both variables set, the optional `dsh_desktop_send` MCP tool takes only `sessionId`, `requestId`, and `text`.
+With both variables set, the published 0.1.0 optional `dsh_desktop_send` MCP
+tool takes only `sessionId`, `requestId`, and `text`.
+
+An updated MCP package also exposes these tools when the host supports
+execution:
+
+| Tool | Inputs | Behavior |
+|---|---|---|
+| `dsh_desktop_execute` | `executorId`, `requestId`, `task` | Creates/reuses the named session and submits asynchronously |
+| `dsh_desktop_result` | `executorId`, `requestId` | Returns status and, only on `completed`, the matching final report |
+
+The execution tools are absent from 0.1.0 and require both updated packages.
+They use the same `DSH_DESKTOP_URL` and `DSH_DESKTOP_TOKEN`; no additional
+environment variables, model settings, or auth settings are needed.
 
 `<port>` must be the configured `port`. `DSH_DESKTOP_TOKEN` must be exactly the
 same dedicated token as the host's `token`; do not reuse a model-provider key,

@@ -1,10 +1,14 @@
 import { timingSafeEqual } from "node:crypto";
 import { createServer } from "node:http";
 
+import { createDesktopExecution, normalizeExecutors } from "./execution.mjs";
+
 export const name = "dsh-desktop-session-host";
 export const inject = ["sessionController"];
 
-const ROUTE = "/v1/messages";
+const MESSAGE_ROUTE = "/v1/messages";
+const EXECUTE_ROUTE = "/v1/execute";
+const RESULT_ROUTE = "/v1/result";
 const MAX_BODY_BYTES = 65536;
 const MAX_TEXT_BYTES = 8192;
 const MAX_OUTSTANDING = 32;
@@ -45,9 +49,19 @@ function normalizeConfig(config) {
     invalidConfig("token", "exactly 64 hexadecimal characters");
   }
 
+  let executors;
+  try {
+    executors = normalizeExecutors(config.executors);
+  } catch {
+    invalidConfig(
+      "executors",
+      "an array of unique id, workspaceId, and sessionId bindings",
+    );
+  }
+
   const ids = config.allowedSessionIds;
-  if (!Array.isArray(ids) || ids.length === 0) {
-    invalidConfig("allowedSessionIds", "a non-empty array of session IDs");
+  if (!Array.isArray(ids)) {
+    invalidConfig("allowedSessionIds", "an array of session IDs");
   }
   for (const id of ids) {
     if (typeof id !== "string" || !ID_PATTERN.test(id)) {
@@ -55,7 +69,23 @@ function normalizeConfig(config) {
     }
   }
 
-  return { port, token, allowedSessionIds: [...new Set(ids)] };
+  const allowedSessionIds = [...new Set(ids)];
+  if (allowedSessionIds.length === 0 && executors.length === 0) {
+    invalidConfig(
+      "allowedSessionIds",
+      "a non-empty array of session IDs when no executors are configured",
+    );
+  }
+
+  const executorSessions = new Set(executors.map((executor) => executor.sessionId));
+  if (allowedSessionIds.some((id) => executorSessions.has(id))) {
+    invalidConfig(
+      "allowedSessionIds",
+      "an array that excludes every configured executor session ID",
+    );
+  }
+
+  return { port, token, allowedSessionIds, executors };
 }
 
 function authMatches(header, token) {
@@ -146,6 +176,14 @@ function parseInput(body) {
   if (Buffer.byteLength(text, "utf8") > MAX_TEXT_BYTES) return null;
 
   return { sessionId, requestId, text };
+}
+
+function parseJson(body) {
+  try {
+    return { ok: true, value: JSON.parse(UTF8.decode(body)) };
+  } catch {
+    return { ok: false, value: undefined };
+  }
 }
 
 function sendJson(res, status, value) {
@@ -272,10 +310,34 @@ export async function apply(ctx, config) {
     return result;
   };
 
+  const executionContext = {
+    get sessionController() {
+      return ctx.sessionController;
+    },
+    get workspaceRegistry() {
+      return typeof ctx.get === "function"
+        ? ctx.get("workspaceRegistry")
+        : ctx.workspaceRegistry;
+    },
+    get sessionQuery() {
+      return typeof ctx.get === "function"
+        ? ctx.get("sessionQuery")
+        : ctx.sessionQuery;
+    },
+  };
+  const execution = createDesktopExecution(executionContext, settings.executors, deliver);
+  const executionEnabled = settings.executors.length > 0;
+
   const handle = async (req, res) => {
+    const messageRoute = req.method === "POST" && req.url === MESSAGE_ROUTE;
+    const executeRoute =
+      executionEnabled && req.method === "POST" && req.url === EXECUTE_ROUTE;
+    const resultRoute =
+      executionEnabled && req.method === "POST" && req.url === RESULT_ROUTE;
+
     try {
       if (disposed) return sendError(res, 502, "DELIVERY_FAILED");
-      if (req.method !== "POST" || req.url !== ROUTE) {
+      if (!messageRoute && !executeRoute && !resultRoute) {
         return sendError(res, 404, "NOT_FOUND");
       }
       if (!authMatches(req.headers.authorization, settings.token)) {
@@ -305,22 +367,37 @@ export async function apply(ctx, config) {
 
       if (disposed) return sendError(res, 502, "DELIVERY_FAILED");
 
-      const input = parseInput(body);
-      if (input === null) return sendError(res, 400, "INVALID_REQUEST");
-      if (!allowed.has(input.sessionId)) return sendError(res, 403, "SESSION_NOT_ALLOWED");
+      if (messageRoute) {
+        const input = parseInput(body);
+        if (input === null) return sendError(res, 400, "INVALID_REQUEST");
+        if (!allowed.has(input.sessionId)) return sendError(res, 403, "SESSION_NOT_ALLOWED");
+        if (disposed) return sendError(res, 502, "DELIVERY_FAILED");
+
+        const result = deliver(input.sessionId, input.requestId, input.text);
+        if (result === null) return sendError(res, 429, "BUSY");
+        if (!(await result)) return sendError(res, 502, "DELIVERY_FAILED");
+
+        return sendJson(res, 200, {
+          accepted: true,
+          sessionId: input.sessionId,
+          requestId: input.requestId,
+        });
+      }
+
+      const input = parseJson(body);
+      if (!input.ok) return sendError(res, 400, "INVALID_REQUEST");
       if (disposed) return sendError(res, 502, "DELIVERY_FAILED");
 
-      const result = deliver(input.sessionId, input.requestId, input.text);
-      if (result === null) return sendError(res, 429, "BUSY");
-      if (!(await result)) return sendError(res, 502, "DELIVERY_FAILED");
-
-      return sendJson(res, 200, {
-        accepted: true,
-        sessionId: input.sessionId,
-        requestId: input.requestId,
-      });
+      const outcome = executeRoute
+        ? await execution.submit(input.value, lifecycle.signal)
+        : await execution.result(input.value, lifecycle.signal);
+      return sendJson(res, outcome.status, outcome.body);
     } catch {
-      return sendError(res, 502, "DELIVERY_FAILED");
+      return sendError(
+        res,
+        502,
+        executeRoute || resultRoute ? "EXECUTION_UNAVAILABLE" : "DELIVERY_FAILED",
+      );
     }
   };
 
