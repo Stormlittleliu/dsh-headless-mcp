@@ -34,6 +34,56 @@ assert.ok(plan.prefixArgs.includes(`${DSH_PACKAGE}@${DSH_VERSION}`));
 
 const pkg = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8"));
 assert.ok(pkg.files.includes("runtimes/"), "package.json files must include runtimes/");
-assert.ok(pkg.files.includes("src/"), "package.json files must include src/");
+
+// Legacy shipping surface: the two legacy bin entries plus every legacy src
+// file, including prompts, schemas, run lifecycle, and PTC profile support.
+const legacyBinFiles = ["bin/cli.mjs", "bin/mcp.mjs"];
+const legacySrcFiles = [
+  "src/auth.mjs",
+  "src/cli.mjs",
+  "src/core.mjs",
+  "src/desktop-client.mjs",
+  "src/ledger.mjs",
+  "src/mcp.mjs",
+  "src/models.mjs",
+  "src/prompts/executor-adaptive.md",
+  "src/prompts/executor-strict.md",
+  "src/prompts/scout.md",
+  "src/runtime.mjs",
+  "src/schemas/plan.schema.json",
+  "src/transcript.mjs",
+  "src/windows-shell.mjs",
+  "src/run-lifecycle.mjs",
+  "src/ptc-profile.mjs",
+];
+const legacyFiles = [...legacyBinFiles, ...legacySrcFiles];
+
+for (const file of legacyFiles) {
+  assert.ok(pkg.files.includes(file), `package.json files must explicitly include ${file}`);
+  assert.ok(existsSync(path.join(root, file)), `${file} must exist on disk`);
+}
+
+// Preview-only execution modules and the preview entry must never ship, and
+// broad directory entries must not replace the explicit allowlist.
+const previewOnlyFiles = [
+  "bin/mcp-execution.mjs",
+  "src/allocation.mjs",
+  "src/batch.mjs",
+  "src/execution-config.mjs",
+  "src/execution-program-worker.mjs",
+  "src/mcp-execution.mjs",
+  "src/ptc.mjs",
+  "src/supervisor.mjs",
+];
+for (const file of previewOnlyFiles) {
+  assert.equal(pkg.files.includes(file), false, `package.json files must not include preview-only ${file}`);
+}
+assert.equal(pkg.files.includes("src/"), false, 'package.json files must not include broad "src/"');
+assert.equal(pkg.files.includes("bin/"), false, 'package.json files must not include broad "bin/"');
+
+const legacySet = new Set(legacyFiles);
+for (const file of pkg.files.filter((entry) => entry.startsWith("src/") || entry.startsWith("bin/"))) {
+  assert.ok(legacySet.has(file), `package.json files must not ship unexpected source entry ${file}`);
+}
 
 console.log(`runtime manifest ok: ${DSH_PACKAGE}@${DSH_VERSION} (${manifest.prebuilt.length} prebuilt)`);
