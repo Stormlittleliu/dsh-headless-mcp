@@ -5,6 +5,7 @@ import path from "node:path";
 import { resolveDshBackend, runtimeStatus } from "./runtime.mjs";
 import { authStatus, missingModelCredentialError, resolveModelCredential } from "./auth.mjs";
 import { createProcessLifecycle } from "./run-lifecycle.mjs";
+import { writePtcProfilePatch } from "./ptc-profile.mjs";
 import { resolveWindowsShell } from "./windows-shell.mjs";
 
 export const VERSION = "0.2.3";
@@ -80,6 +81,7 @@ export async function runHeadless(options) {
     dshCli,
     env = {},
     label = "execute",
+    ptc = false,
     signal,
     onEvent,
     drainGraceMs,
@@ -112,11 +114,14 @@ export async function runHeadless(options) {
     );
   }
 
+  const ptcPatch = ptc === true ? writePtcProfilePatch(runDir) : null;
+
   const args = [
     ...backend.prefixArgs,
     "--profile",
     dshProfile(),
     ...(modelPatch ? ["--patch", modelPatch] : []),
+    ...(ptcPatch ? ["--patch", ptcPatch] : []),
     "--json",
     "--permission-mode",
     permission,
@@ -130,6 +135,90 @@ export async function runHeadless(options) {
     DSH_PERMISSION_MODE: permission,
     ...env,
   };
+
+  let stdout = "";
+  let stderr = "";
+  let buffer = "";
+  let lifecycle = null;
+  let final = null;
+  let resolvedSessionId = sessionId || null;
+  let sessionObserved = false;
+  const tools = {};
+  const usage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, totalTokens: 0 };
+  const counts = { events: 0, tools: 0, toolCalls: 0, types: {} };
+
+  const resultFor = (summary) => {
+    const exitCode = summary.exitCode ?? (summary.error ? -1 : null);
+    const timedOut = summary.timedOut === true;
+    const aborted = summary.aborted === true;
+    const finalReason = summary.finalReason ?? final?.reason?.kind ?? null;
+    const reportReceived = summary.reportReceived === true || final !== null;
+    const text = final?.text ?? "";
+    const reason = timedOut ? "timeout" : aborted ? "aborted" : finalReason;
+    const ok =
+      exitCode === 0 &&
+      !timedOut &&
+      !aborted &&
+      reportReceived &&
+      reason !== "error" &&
+      reason !== "aborted" &&
+      !summary.error;
+    return {
+      ok,
+      exitCode,
+      timedOut,
+      reason,
+      finalReason,
+      reportReceived,
+      aborted,
+      timings: summary.timings,
+      deadlinePhase: summary.deadlinePhase,
+      drainTimedOut: summary.drainTimedOut === true,
+      cleanupConfirmed: summary.cleanupConfirmed === true,
+      stdinError: summary.stdinError,
+      sessionObserved,
+      sessionId: resolvedSessionId,
+      text,
+      usage,
+      tools,
+      wallSeconds: Math.round(summary.elapsedMs / 100) / 10,
+      workdir: cwd,
+      permission,
+      label,
+      backend: backend.kind,
+      runId: path.basename(runDir),
+      runDir,
+      logs: {
+        prompt: path.join(runDir, "prompt.txt"),
+        stdout: path.join(runDir, "stdout.jsonl"),
+        stderr: path.join(runDir, "stderr.log"),
+        result: path.join(runDir, "result.json"),
+      },
+      stderrTail: stderr.split(/\r?\n/).filter(Boolean).slice(-8).join("\n"),
+    };
+  };
+
+  if (signal?.aborted) {
+    // An already-cancelled run must not launch the CLI at all. Build the same
+    // result shape as the lifecycle abort path, but without spawning a child.
+    writeFileSync(path.join(runDir, "stdout.jsonl"), "", "utf8");
+    writeFileSync(path.join(runDir, "stderr.log"), "", "utf8");
+    const result = resultFor({
+      exitCode: null,
+      timedOut: false,
+      aborted: true,
+      finalReason: null,
+      reportReceived: false,
+      elapsedMs: 0,
+      timings: { spawn: 0, firstEvent: null, firstTool: null, final: null, exit: null, close: null, deadline: null },
+      deadlinePhase: null,
+      drainTimedOut: false,
+      cleanupConfirmed: false,
+      stdinError: null,
+    });
+    writeFileSync(path.join(runDir, "result.json"), JSON.stringify(result, null, 2), "utf8");
+    return result;
+  }
 
   let child;
   if (process.platform === "win32") {
@@ -152,16 +241,6 @@ export async function runHeadless(options) {
     });
   }
 
-  let stdout = "";
-  let stderr = "";
-  let buffer = "";
-  let lifecycle = null;
-  let final = null;
-  let resolvedSessionId = sessionId || null;
-  const tools = {};
-  const usage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, totalTokens: 0 };
-  const counts = { events: 0, tools: 0, toolCalls: 0, types: {} };
-
   const parseEventLine = (line) => {
     const trimmed = String(line).trim();
     if (!trimmed) return;
@@ -178,10 +257,15 @@ export async function runHeadless(options) {
     counts.events += 1;
     counts.types[type] = (counts.types[type] || 0) + 1;
 
-    if (event.type === "session" && event.sessionId) resolvedSessionId = event.sessionId;
+    // Session evidence must come from the runtime's NDJSON, never from the
+    // caller's requested session-id fallback.
+    const reportedSessionId = typeof event.sessionId === "string" && event.sessionId ? event.sessionId : null;
+    if ((event.type === "session" || event.type === "final") && reportedSessionId) {
+      resolvedSessionId = reportedSessionId;
+      sessionObserved = true;
+    }
     if (event.type === "final") {
       final = event;
-      if (event.sessionId) resolvedSessionId = event.sessionId;
       lifecycle?.observeFinal(event);
     }
     if (event.type === "tool_call" && event.tool) {
@@ -240,54 +324,7 @@ export async function runHeadless(options) {
   writeFileSync(path.join(runDir, "stdout.jsonl"), stdout, "utf8");
   writeFileSync(path.join(runDir, "stderr.log"), stderr, "utf8");
 
-  const exitCode = summary.exitCode ?? (summary.error ? -1 : null);
-  const timedOut = summary.timedOut === true;
-  const aborted = summary.aborted === true;
-  const finalReason = summary.finalReason ?? final?.reason?.kind ?? null;
-  const reportReceived = summary.reportReceived === true || final !== null;
-  const text = final?.text ?? "";
-  const reason = timedOut ? "timeout" : aborted ? "aborted" : finalReason;
-  const ok =
-    exitCode === 0 &&
-    !timedOut &&
-    !aborted &&
-    reportReceived &&
-    reason !== "error" &&
-    reason !== "aborted" &&
-    !summary.error;
-  const wallSeconds = Math.round(summary.elapsedMs / 100) / 10;
-  const result = {
-    ok,
-    exitCode,
-    timedOut,
-    reason,
-    finalReason,
-    reportReceived,
-    aborted,
-    timings: summary.timings,
-    deadlinePhase: summary.deadlinePhase,
-    drainTimedOut: summary.drainTimedOut === true,
-    cleanupConfirmed: summary.cleanupConfirmed === true,
-    stdinError: summary.stdinError,
-    sessionId: resolvedSessionId,
-    text,
-    usage,
-    tools,
-    wallSeconds,
-    workdir: cwd,
-    permission,
-    label,
-    backend: backend.kind,
-    runId: path.basename(runDir),
-    runDir,
-    logs: {
-      prompt: path.join(runDir, "prompt.txt"),
-      stdout: path.join(runDir, "stdout.jsonl"),
-      stderr: path.join(runDir, "stderr.log"),
-      result: path.join(runDir, "result.json"),
-    },
-    stderrTail: stderr.split(/\r?\n/).filter(Boolean).slice(-8).join("\n"),
-  };
+  const result = resultFor(summary);
   writeFileSync(path.join(runDir, "result.json"), JSON.stringify(result, null, 2), "utf8");
   return result;
 }

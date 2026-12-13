@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
-import { chmodSync, existsSync, mkdtempSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
@@ -45,6 +45,47 @@ function setup(t, extra = {}) {
     rmSync(root, { recursive: true, force: true });
   });
   return root;
+}
+
+const PROBE_CLI_SOURCE = `
+import fs from "node:fs";
+
+const args = process.argv.slice(2);
+const patches = [];
+for (let index = 0; index < args.length; index += 1) {
+  if (args[index] === "--patch" && index + 1 < args.length) {
+    patches.push(args[index + 1]);
+    index += 1;
+  }
+}
+if (process.env.PROBE_MARKER) fs.writeFileSync(process.env.PROBE_MARKER, "launched\\n");
+if (process.env.PROBE_ARG_LOG) {
+  fs.appendFileSync(process.env.PROBE_ARG_LOG, JSON.stringify({ args, patches }) + "\\n");
+}
+try {
+  fs.readFileSync(0, "utf8");
+} catch {}
+const sessionId = process.env.PROBE_SESSION;
+if (sessionId) {
+  process.stdout.write(JSON.stringify({ type: "session", sessionId }) + "\\n");
+  process.stdout.write(
+    JSON.stringify({ type: "final", sessionId, reason: { kind: "completed" }, text: "PROBE-OK" }) + "\\n",
+  );
+}
+`;
+
+function createProbeCli(root) {
+  const script = path.join(root, "probe-dsh.mjs");
+  writeFileSync(script, PROBE_CLI_SOURCE, "utf8");
+  if (process.platform === "win32") {
+    const wrapper = path.join(root, "probe-dsh.cmd");
+    writeFileSync(wrapper, `@echo off\r\nnode "${script}" %*\r\n`, "utf8");
+    return wrapper;
+  }
+  const wrapper = path.join(root, "probe-dsh.sh");
+  writeFileSync(wrapper, `#!/bin/sh\nexec node "${script}" "$@"\n`, "utf8");
+  chmodSync(wrapper, 0o755);
+  return wrapper;
 }
 
 class FakeChild extends EventEmitter {
@@ -452,11 +493,77 @@ test("runHeadless parses an NDJSON tail without newline and falls back to final.
   assert.equal(result.ok, true);
   assert.equal(result.text, "MOCK-OK: tail task");
   assert.equal(result.sessionId, "session-mock-1234");
+  assert.equal(result.sessionObserved, true);
   assert.equal(result.finalReason, "completed");
   assert.equal(result.reportReceived, true);
   assert.equal(result.timedOut, false);
   assert.notEqual(result.timings.final, null);
   assert.equal(result.deadlinePhase, null);
+});
+
+test("runHeadless only trusts runtime NDJSON session evidence", async (t) => {
+  setup(t, { MOCK_DSH_MODE: "early-exit" });
+  const missing = await runHeadless({
+    task: "missing session evidence",
+    cwd: here,
+    sessionId: "requested-session",
+    timeoutSec: 3,
+  });
+  assert.equal(missing.sessionId, "requested-session");
+  assert.equal(missing.sessionObserved, false);
+
+  process.env.MOCK_DSH_MODE = "ok";
+  process.env.MOCK_DSH_SESSION = "runtime-session";
+  const observed = await runHeadless({
+    task: "runtime session evidence",
+    cwd: here,
+    sessionId: "requested-session",
+    timeoutSec: 5,
+  });
+  assert.equal(observed.sessionId, "runtime-session");
+  assert.equal(observed.sessionObserved, true);
+});
+
+test("runHeadless only appends the fixed PTC patch when ptc is true", async (t) => {
+  const root = setup(t, { DSH_MODEL: "deepseek-flash", DSH_PROVIDER: "deepseek-official" });
+  const argLog = path.join(root, "args.jsonl");
+  const cli = createProbeCli(root);
+  const env = { PROBE_ARG_LOG: argLog, PROBE_SESSION: "probe-session-1" };
+
+  const optIn = await runHeadless({
+    task: "native ptc",
+    cwd: here,
+    permission: "read-only",
+    timeoutSec: 5,
+    dshCli: cli,
+    ptc: true,
+    env,
+  });
+  process.env.DSH_MODEL = "";
+  const legacy = await runHeadless({
+    task: "default execution",
+    cwd: here,
+    permission: "read-only",
+    timeoutSec: 5,
+    dshCli: cli,
+    env,
+  });
+
+  const entries = readFileSync(argLog, "utf8")
+    .split(/\r?\n/)
+    .filter(Boolean)
+    .map((line) => JSON.parse(line));
+  assert.equal(entries.length, 2);
+  const [ptcEntry, legacyEntry] = entries;
+  assert.equal(ptcEntry.patches.length, 2);
+  assert.equal(path.basename(ptcEntry.patches[0]), "model-patch.yml");
+  assert.equal(path.basename(ptcEntry.patches[1]), "ptc-profile.patch.yml");
+  assert.equal(path.dirname(ptcEntry.patches[1]), optIn.runDir);
+  assert.equal(existsSync(ptcEntry.patches[1]), true);
+  assert.match(readFileSync(ptcEntry.patches[1], "utf8"), /- id: tool-executor-ptc\n  disabled: false/);
+  assert.equal(legacyEntry.patches.length, 0);
+  assert.equal(optIn.sessionObserved, true);
+  assert.equal(legacy.sessionObserved, true);
 });
 
 test("runHeadless reports a clean exit without a final report", async (t) => {
@@ -553,6 +660,35 @@ test("runHeadless cancellation uses the abort winner and clears the deadline", a
   assert.equal(result.ok, false);
   assert.equal(result.timings.deadline, null);
   assert.equal(result.cleanupConfirmed, true);
+});
+
+test("runHeadless does not launch the CLI for an already-aborted signal", async (t) => {
+  const root = setup(t);
+  const marker = path.join(root, "launched.txt");
+  const argLog = path.join(root, "args.jsonl");
+  const cli = createProbeCli(root);
+  const controller = new AbortController();
+  controller.abort(new Error("already cancelled"));
+
+  const result = await runHeadless({
+    task: "must not start",
+    cwd: here,
+    sessionId: "requested-session",
+    timeoutSec: 5,
+    signal: controller.signal,
+    dshCli: cli,
+    env: { PROBE_MARKER: marker, PROBE_ARG_LOG: argLog, PROBE_SESSION: "runtime-session" },
+  });
+
+  assert.equal(result.aborted, true);
+  assert.equal(result.ok, false);
+  assert.equal(result.reason, "aborted");
+  assert.equal(result.exitCode, null);
+  assert.equal(result.sessionId, "requested-session");
+  assert.equal(result.sessionObserved, false);
+  assert.equal(existsSync(marker), false);
+  assert.equal(existsSync(argLog), false);
+  assert.equal(existsSync(result.logs.stdout), true);
 });
 
 test("safe onEvent receives sanitized progress only and callback errors are ignored", async (t) => {
