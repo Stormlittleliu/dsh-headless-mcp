@@ -13,7 +13,7 @@ separate operations:
 
 The published 0.1.0 package remains send only. The 0.1.1 package adds opt-in
 execution when `executors` is configured; without it, behavior is unchanged from
-0.1.0. Execution is paired with `dsh-headless-mcp@0.2.4`, which registers the
+0.1.0. Execution is paired with `dsh-headless-mcp@0.2.5`, which registers the
 `dsh_desktop_execute` and `dsh_desktop_result` tools when its optional desktop
 client is configured.
 
@@ -52,7 +52,7 @@ no listener and consumes no port.
 ## Build and install for DSH Desktop
 
 These instructions install a published host tarball. Execution in 0.1.1 needs
-the 0.1.1 host tarball plus `dsh-headless-mcp@0.2.4`; a 0.1.0 host cannot
+the 0.1.1 host tarball plus `dsh-headless-mcp@0.2.5`; a 0.1.0 host cannot
 execute tasks.
 
 Close DSH Desktop first, and make sure `$DSH_HOME/profiles/desktop` is already
@@ -237,7 +237,7 @@ same pair for the same original intent.
 
 ## Opt-in execution (0.1.1)
 
-Execution is opt-in in 0.1.1 and paired with `dsh-headless-mcp@0.2.4`. It is
+Execution is opt-in in 0.1.1 and paired with `dsh-headless-mcp@0.2.5`. It is
 enabled only by configured `executors`; without them, `/v1/execute` and
 `/v1/result` return `404 NOT_FOUND`, and a caller cannot address an arbitrary
 workspace or session.
@@ -336,7 +336,7 @@ a remote-control endpoint and is not reachable from another machine.
 
 ## Root MCP configuration
 
-The root MCP server can optionally send, and with `dsh-headless-mcp@0.2.4` and a
+The root MCP server can optionally send, and with `dsh-headless-mcp@0.2.5` and a
 0.1.1 host execute, through this host. Set both variables in the MCP client
 environment:
 
@@ -348,14 +348,14 @@ DSH_DESKTOP_TOKEN=<the same dedicated 64-hex token as the host config>
 With both variables set, the optional `dsh_desktop_send` MCP tool takes only
 `sessionId`, `requestId`, and `text`. It is available in 0.1.0 and later.
 
-`dsh-headless-mcp@0.2.4` also exposes these opt-in desktop executor tools:
+`dsh-headless-mcp@0.2.5` also exposes these opt-in desktop executor tools:
 
 | Tool | Inputs | Behavior |
 |---|---|---|
 | `dsh_desktop_execute` | `executorId`, `requestId`, `task` | Creates/reuses the named session and submits asynchronously |
 | `dsh_desktop_result` | `executorId`, `requestId` | Returns status and, only on `completed`, the matching final report |
 
-These tools are part of `dsh-headless-mcp@0.2.4`, and execution also requires
+These tools are part of `dsh-headless-mcp@0.2.5`, and execution also requires
 the 0.1.1 host with configured `executors`. They use the same
 `DSH_DESKTOP_URL` and `DSH_DESKTOP_TOKEN`; no additional environment variables,
 model settings, or auth settings are needed.

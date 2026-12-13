@@ -17,6 +17,7 @@ import { createHash, randomUUID } from "node:crypto";
 import {
   closeSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   openSync,
   readFileSync,
@@ -397,12 +398,102 @@ function classifyVerification(value, at) {
   };
 }
 
+function workspaceCanonicalizationError(cwd, cause) {
+  const suffix = cause?.code ? ` (${cause.code})` : "";
+  const error = new Error(
+    `The workspace path cannot be canonicalized safely${suffix}: ${boundText(cwd, MAX_PATH_CHARS)}`,
+  );
+  error.code = "WORKSPACE_UNCANONICAL";
+  if (cause !== undefined) error.cause = cause;
+  return error;
+}
+
+/**
+ * Canonicalize a path that may not exist yet. Walk up to the nearest existing
+ * ancestor, resolve that ancestor with realpath, and append the absent
+ * components. This keeps aliases (macOS /var, Windows junctions, 8.3 names)
+ * canonical even when the leaf is absent. Only ENOENT is treated as "absent":
+ * permission failures, symlink loops, ENOTDIR, and dangling links fail closed
+ * instead of falling back to an uncanonicalized lexical path.
+ */
+function canonicalMissingWorkspace(cwd) {
+  // Preserve an absolute path's own ".." semantics while walking; only a
+  // relative path needs to be anchored to the process directory first.
+  const absolute = path.isAbsolute(cwd) ? cwd : path.resolve(process.cwd(), cwd);
+  const missing = [];
+  let current = absolute;
+  let resolved = null;
+
+  for (;;) {
+    try {
+      resolved = realpathSync.native(current);
+      break;
+    } catch (error) {
+      if (error?.code !== "ENOENT") throw workspaceCanonicalizationError(cwd, error);
+
+      let entry = null;
+      try {
+        entry = lstatSync(current);
+      } catch (entryError) {
+        if (entryError?.code !== "ENOENT") {
+          throw workspaceCanonicalizationError(cwd, entryError);
+        }
+      }
+      // The entry exists but cannot be resolved: a dangling symlink/junction,
+      // or an otherwise ambiguous parent. Never treat it as merely missing.
+      if (entry) throw workspaceCanonicalizationError(cwd, error);
+
+      const parent = path.dirname(current);
+      const name = path.basename(current);
+      if (parent === current || !name || name === "." || name === "..") {
+        throw workspaceCanonicalizationError(cwd, error);
+      }
+      missing.push(name);
+      current = parent;
+    }
+  }
+
+  // Re-check the anchor and every absent component. If the filesystem changed
+  // while walking (including a newly created alias), the canonical scope is
+  // ambiguous and must fail closed rather than risk an overlapping job.
+  let anchor;
+  try {
+    anchor = realpathSync.native(current);
+  } catch (error) {
+    throw workspaceCanonicalizationError(cwd, error);
+  }
+  const sameAnchor =
+    process.platform === "win32"
+      ? anchor.toLowerCase() === resolved.toLowerCase()
+      : anchor === resolved;
+  if (!sameAnchor) {
+    throw workspaceCanonicalizationError(cwd, new Error("Workspace ancestor changed."));
+  }
+
+  let probe = resolved;
+  for (let index = missing.length - 1; index >= 0; index -= 1) {
+    probe = path.join(probe, missing[index]);
+    let exists = true;
+    try {
+      lstatSync(probe);
+    } catch (error) {
+      if (error?.code !== "ENOENT") throw workspaceCanonicalizationError(cwd, error);
+      exists = false;
+    }
+    if (exists) {
+      throw workspaceCanonicalizationError(cwd, new Error("Workspace component appeared."));
+    }
+  }
+  return probe;
+}
+
 function canonicalWorkspace(cwd) {
   let resolved;
   try {
     resolved = realpathSync.native(cwd);
-  } catch {
-    resolved = path.resolve(cwd);
+  } catch (error) {
+    if (error?.code !== "ENOENT") throw workspaceCanonicalizationError(cwd, error);
+    resolved = canonicalMissingWorkspace(cwd);
   }
   let normalized = path.normalize(resolved);
   const parsed = path.parse(normalized);

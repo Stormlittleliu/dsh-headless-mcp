@@ -222,6 +222,33 @@ test("requires an existing real run directory and never creates one", (t) => {
   assert.throws(() => writePtcProfilePatch(link), /must not be a symbolic link/);
 });
 
+test("rejects a run directory reached through a parent junction on Windows", (t) => {
+  if (process.platform !== "win32") {
+    t.skip("Windows junction regression");
+    return;
+  }
+  const root = realpathSync.native(mkdtempSync(path.join(os.tmpdir(), "dsh-ptc-test-")));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+
+  const realParent = path.join(root, "real-parent");
+  const runDir = path.join(realParent, "20260101-000000-ptc001");
+  mkdirSync(runDir, { recursive: true });
+  const junctionParent = path.join(root, "junction-parent");
+  try {
+    symlinkSync(realParent, junctionParent, "junction");
+  } catch (error) {
+    t.skip(`junction unavailable: ${error.code || error.message}`);
+    return;
+  }
+
+  const throughJunction = path.join(junctionParent, path.basename(runDir));
+  assert.throws(
+    () => writePtcProfilePatch(throughJunction),
+    /must not be a symbolic link or junction/,
+  );
+  assert.ok(!existsSync(path.join(runDir, PTC_PROFILE_PATCH_FILENAME)));
+});
+
 test("refuses to overwrite a symlink at the patch path", (t) => {
   const { root, runDir } = makeWorkspace(t);
   const outside = path.join(root, "outside.txt");

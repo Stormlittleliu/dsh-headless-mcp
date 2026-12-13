@@ -171,6 +171,71 @@ test("allows an in-root symlink whose real target stays inside", async (t) => {
   assert.equal(result.operations[0].resolvedPath, realpathSync.native(path.join(root, "real", "real.txt")));
 });
 
+test("accepts absolute paths under a directory root alias and rejects outside aliases", async (t) => {
+  const root = makeRoot("root-alias-target");
+  const realRoot = realpathSync.native(root);
+  write(path.join(root, "dir", "a.txt"), "alias absolute\n");
+  const aliasParent = makeRoot("root-alias-parent");
+  const alias = path.join(aliasParent, "root-alias");
+  const linkType = process.platform === "win32" ? "junction" : "dir";
+  try {
+    symlinkSync(root, alias, linkType);
+  } catch (error) {
+    t.skip(`cannot create directory aliases on this host: ${error.code || error.message}`);
+    return;
+  }
+
+  // CI temp roots may be spelled with a short name (Windows) or /var (macOS),
+  // so an absolute path under either the supplied alias or the canonical root
+  // is a legitimate inside path.
+  const originalAbsolute = await runProgram({
+    root: alias,
+    operations: [{ op: "read", path: path.join(alias, "dir", "a.txt") }],
+  });
+  assert.equal(originalAbsolute.ok, true);
+  assert.equal(originalAbsolute.operations[0].content, "alias absolute\n");
+  assert.equal(originalAbsolute.root, realRoot);
+
+  const canonicalAbsolute = await runProgram({
+    root: alias,
+    operations: [{ op: "read", path: path.join(realRoot, "dir", "a.txt") }],
+  });
+  assert.equal(canonicalAbsolute.ok, true);
+  assert.equal(canonicalAbsolute.operations[0].content, "alias absolute\n");
+
+  // Sibling paths and lexical traversal through the alias parent still escape.
+  const outside = path.join(aliasParent, `outside-${fixtureSequence++}.txt`);
+  write(outside, "outside secret\n");
+  await assert.rejects(
+    runProgram({ root: alias, operations: [{ op: "read", path: outside }] }),
+    errorCode("PTC_PATH_ESCAPE"),
+  );
+  await assert.rejects(
+    runProgram({
+      root: alias,
+      operations: [{ op: "read", path: path.join(alias, "..", path.basename(outside)) }],
+    }),
+    errorCode("PTC_PATH_ESCAPE"),
+  );
+
+  // A separate alias whose real target is inside is still outside the lexical
+  // roots, so it must not become an accepted spelling.
+  const outsideAlias = path.join(aliasParent, "back-inside");
+  try {
+    symlinkSync(root, outsideAlias, linkType);
+  } catch (error) {
+    t.skip(`cannot create a second directory alias on this host: ${error.code || error.message}`);
+    return;
+  }
+  await assert.rejects(
+    runProgram({
+      root: alias,
+      operations: [{ op: "read", path: path.join(outsideAlias, "dir", "a.txt") }],
+    }),
+    errorCode("PTC_PATH_ESCAPE"),
+  );
+});
+
 test("searches explicit files and directories over real disk contents", async () => {
   const root = makeRoot("search");
   write(path.join(root, "dir", "a.txt"), "alpha\nneedle one\nomega\n");

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createSupervisor } from "../src/supervisor.mjs";
@@ -762,6 +762,48 @@ test("start cannot overlap an active or nested canonical workspace scope", async
   const secondId = await supervisor.start({ ...request, task: "after cleanup" });
   await waitFor(() => supervisor.status(secondId).state === "succeeded");
   assert.equal(supervisor.status(secondId).state, "succeeded");
+  await supervisor.close();
+});
+
+test("an absent nested workspace under a real parent alias conflicts with its target", async (t) => {
+  const { cwd, jobsDir } = withDirs(t);
+  const realParent = path.join(cwd, "real-parent");
+  const aliasParent = path.join(cwd, "alias-parent");
+  mkdirSync(realParent, { recursive: true });
+  symlinkSync(realParent, aliasParent, process.platform === "win32" ? "junction" : "dir");
+
+  let runCalls = 0;
+  const supervisor = createSupervisor({
+    runTask: (options) => {
+      runCalls += 1;
+      if (runCalls === 1) return abortableRun(realParent)(options);
+      return Promise.resolve(
+        runResult(realParent, { sessionId: "session-alias", runId: "run-alias" }),
+      );
+    },
+    verify: async () => ({ ok: true, exitCode: 0, summary: "ok" }),
+    jobsDir,
+    cleanupWaitMs: 200,
+  });
+
+  const holder = await supervisor.start({
+    task: "hold the real parent scope",
+    cwd: realParent,
+    permission: "workspace-write",
+    timeoutSec: 30,
+  });
+  await assert.rejects(
+    supervisor.start({
+      task: "absent nested path reached through the alias",
+      cwd: path.join(aliasParent, "absent", "nested"),
+      permission: "workspace-write",
+      timeoutSec: 30,
+    }),
+    (error) => error.code === "WORKSPACE_BUSY" && error.jobId === holder,
+  );
+
+  const cancelled = await supervisor.cancel(holder);
+  assert.equal(cancelled.state, "cancelled");
   await supervisor.close();
 });
 

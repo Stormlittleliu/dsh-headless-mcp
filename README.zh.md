@@ -121,10 +121,10 @@ npm run integrations:check
 
 ## 执行预览（可选 opt-in）
 
-`dsh-headless-mcp@0.2.4` 还提供可选的 stdio 二进制 `dsh-headless-execution`：
+`dsh-headless-mcp@0.2.5` 还提供可选的 stdio 二进制 `dsh-headless-execution`：
 
 ```bash
-npm exec --yes --package=dsh-headless-mcp@0.2.4 -- dsh-headless-execution
+npm exec --yes --package=dsh-headless-mcp@0.2.5 -- dsh-headless-execution
 ```
 
 它读取所有者编写的 `DSH_EXECUTION_CONFIG`，提供监督任务工具

@@ -132,14 +132,22 @@ function canonicalRoot(raw) {
     throw ptcError("PTC_INVALID_ROOT", `root is not accessible: ${raw} (${error.code || error.message})`);
   }
   if (!stats.isDirectory()) throw ptcError("PTC_INVALID_ROOT", `root must be a directory: ${raw}`);
-  return { canonical: resolved, stats };
+  return { canonical: resolved, lexical: absolute, stats };
 }
 
 /**
  * Resolve an operation path lexically inside the root, then verify the real
  * target (symlinks, junctions, short names, case aliases) still lies inside it.
+ *
+ * `root` is the canonical real path; `inputRoot` is the caller's supplied root
+ * before realpath resolution. Absolute paths are accepted when they are
+ * lexically inside either spelling: CI temp roots can be short names on
+ * Windows (RUNNER~1) or /var aliases on macOS. A suffix found under the input
+ * root is translated onto the canonical root before the real target is
+ * checked. The lexical gate runs first, so an outside alias that merely points
+ * back into the canonical root is still rejected.
  */
-function resolveInside(root, requested, label, { kind = "any" } = {}) {
+function resolveInside(root, inputRoot, requested, label, { kind = "any" } = {}) {
   if (typeof requested !== "string" || !requested.trim()) {
     throw ptcError("PTC_INVALID_PATH", `${label} must be a non-empty string`);
   }
@@ -161,13 +169,29 @@ function resolveInside(root, requested, label, { kind = "any" } = {}) {
     }
   }
   const absolute = platformAbsolute ? path.resolve(requested) : path.resolve(root, requested);
-  if (!isInside(root, absolute)) {
-    throw ptcError("PTC_PATH_ESCAPE", `${label} escapes the declared root: ${JSON.stringify(requested)}`);
+  let lexical;
+  if (platformAbsolute) {
+    const insideInput = isInside(inputRoot, absolute);
+    const insideCanonical = isInside(root, absolute);
+    if (!insideInput && !insideCanonical) {
+      throw ptcError("PTC_PATH_ESCAPE", `${label} escapes the declared root: ${JSON.stringify(requested)}`);
+    }
+    if (insideCanonical) {
+      lexical = absolute;
+    } else {
+      const suffix = path.relative(inputRoot, absolute);
+      lexical = suffix ? path.join(root, suffix) : root;
+    }
+  } else {
+    if (!isInside(root, absolute)) {
+      throw ptcError("PTC_PATH_ESCAPE", `${label} escapes the declared root: ${JSON.stringify(requested)}`);
+    }
+    lexical = absolute;
   }
 
   let canonical;
   try {
-    canonical = realpathSync.native(absolute);
+    canonical = realpathSync.native(lexical);
   } catch (error) {
     throw ptcError(
       "PTC_PATH_MISSING",
@@ -193,7 +217,7 @@ function resolveInside(root, requested, label, { kind = "any" } = {}) {
   if (!stats.isFile() && !stats.isDirectory()) {
     throw ptcError("PTC_INVALID_PATH", `${label} must be a regular file or directory: ${JSON.stringify(requested)}`);
   }
-  return { requested, absolute, canonical, stats };
+  return { requested, absolute: lexical, canonical, stats };
 }
 
 function positiveLimit(value, fallback, maximum, label) {
@@ -432,16 +456,16 @@ function normalizeOperation(raw, index, { allowedCommands, runCommand }) {
   };
 }
 
-function preflightOperation(operation, root) {
+function preflightOperation(operation, { root, inputRoot }) {
   if (operation.kind === "read") {
-    operation.resolved = resolveInside(root, operation.requested, `operations[${operation.index}].path`, {
+    operation.resolved = resolveInside(root, inputRoot, operation.requested, `operations[${operation.index}].path`, {
       kind: "file",
     });
     return operation;
   }
   if (operation.kind === "search") {
     operation.resolved = operation.requested.map((requested, pathIndex) =>
-      resolveInside(root, requested, `operations[${operation.index}].paths[${pathIndex}]`),
+      resolveInside(root, inputRoot, requested, `operations[${operation.index}].paths[${pathIndex}]`),
     );
     return operation;
   }
@@ -1015,7 +1039,7 @@ export async function runProgram({ root, operations } = {}, { signal, runCommand
   }
   checkAbort(signal);
 
-  const { canonical, stats: rootStats } = canonicalRoot(root);
+  const { canonical, lexical, stats: rootStats } = canonicalRoot(root);
   if (!Array.isArray(operations)) {
     throw ptcError("PTC_INVALID_OPERATION", "operations must be an array");
   }
@@ -1036,7 +1060,9 @@ export async function runProgram({ root, operations } = {}, { signal, runCommand
 
   // Preflight every path before performing the first read/search/command. A bad
   // later operation therefore cannot execute an earlier side effect.
-  const prepared = normalized.map((operation) => preflightOperation(operation, canonical));
+  const prepared = normalized.map((operation) =>
+    preflightOperation(operation, { root: canonical, inputRoot: lexical }),
+  );
 
   const startedAt = Date.now();
   const budget = { remaining: PTC_LIMITS.maxTotalOutputBytes };

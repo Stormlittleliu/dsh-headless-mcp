@@ -100,7 +100,7 @@ Install the extension from `integrations/vscode`:
 ```powershell
 cd integrations/vscode
 npx --yes @vscode/vsce package --no-dependencies
-code --install-extension dsh-headless-mcp-0.2.4.vsix
+code --install-extension dsh-headless-mcp-0.2.5.vsix
 ```
 
 It registers the `dsh-headless` MCP server with VS Code's MCP provider API and adds
@@ -163,11 +163,11 @@ to DeepSeek*, *planner needs an executor*, *headless DSH*.
 
 ## Execution preview (opt-in)
 
-`dsh-headless-mcp@0.2.4` also ships the opt-in stdio binary
+`dsh-headless-mcp@0.2.5` also ships the opt-in stdio binary
 `dsh-headless-execution`:
 
 ```bash
-npm exec --yes --package=dsh-headless-mcp@0.2.4 -- dsh-headless-execution
+npm exec --yes --package=dsh-headless-mcp@0.2.5 -- dsh-headless-execution
 ```
 
 It takes an owner-written `DSH_EXECUTION_CONFIG` and exposes supervised job tools

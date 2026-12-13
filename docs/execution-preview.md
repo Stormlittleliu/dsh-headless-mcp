@@ -1,6 +1,6 @@
 # Execution preview (opt-in npm binary)
 
-Status: **opt-in preview in `dsh-headless-mcp@0.2.4`.** It ships as the separate
+Status: **opt-in preview in `dsh-headless-mcp@0.2.5`.** It ships as the separate
 stdio binary `dsh-headless-execution`; it is not the default entry. The default
 `dsh-headless-mcp` server, `dsh-headless` CLI, existing tools, and baseline
 behavior are unchanged. Neither the default install nor the preview requires the
@@ -9,7 +9,7 @@ DSH desktop. Preview schemas and tool names may change.
 Run the published package with an owner-written config:
 
 ```bash
-npm exec --yes --package=dsh-headless-mcp@0.2.4 -- dsh-headless-execution
+npm exec --yes --package=dsh-headless-mcp@0.2.5 -- dsh-headless-execution
 ```
 
 From a source checkout, `npm run execution:preview` starts the same entry
@@ -193,7 +193,7 @@ back to npm/npx bootstrap. The optional native `ptc: true` fixture is local-only
 and version-pinned; it is not a claim that native PTC works on an arbitrary
 installed DSH.
 
-The 0.2.4 npm package includes this preview entry, its modules, and this
+The 0.2.5 npm package includes this preview entry, its modules, and this
 document; the default `dsh-headless-mcp` and `dsh-headless` entries remain. Do
 not infer package size from older notes; the release budget gate measures the
 current packed file set.

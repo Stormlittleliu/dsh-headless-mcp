@@ -1,4 +1,11 @@
-import { lstatSync, realpathSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import {
+  lstatSync,
+  readdirSync,
+  realpathSync,
+  renameSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import path from "node:path";
 
 /** Fixed filename; callers never choose the patch name or its contents. */
@@ -22,6 +29,71 @@ function validateMaxParallelSubCalls(value) {
   return value;
 }
 
+function validateWindowsRunDir(resolved) {
+  const { root } = path.parse(resolved);
+  const parts = resolved
+    .slice(root.length)
+    .split(path.sep)
+    .filter((part) => part.length > 0);
+
+  let current = root;
+  let finalInfo = null;
+  for (const part of parts) {
+    current = path.join(current, part);
+
+    let info;
+    try {
+      info = lstatSync(current);
+    } catch (error) {
+      throw new Error(`runDir must be an existing generated run directory: ${resolved}`, { cause: error });
+    }
+    if (info.isSymbolicLink()) {
+      throw new Error(`runDir must not be a symbolic link or junction: ${resolved}`);
+    }
+    if (!info.isDirectory()) {
+      throw new Error(`runDir must be a directory: ${resolved}`);
+    }
+    finalInfo = info;
+
+    let canonical;
+    try {
+      canonical = realpathSync.native(current);
+    } catch (error) {
+      throw new Error(`runDir must be an existing generated run directory: ${resolved}`, { cause: error });
+    }
+    if (canonical.toLowerCase() === current.toLowerCase()) continue;
+
+    // Windows can spell the same directory differently, for example an 8.3
+    // short name in TEMP. lstat() follows junctions, so inspect the parent's
+    // directory entry to distinguish a benign spelling difference from a
+    // symlink or junction anywhere in the chain.
+    let entries;
+    try {
+      entries = readdirSync(path.dirname(current), { withFileTypes: true });
+    } catch (error) {
+      throw new Error(`runDir must not be a symbolic link or junction: ${resolved}`, { cause: error });
+    }
+    const name = path.basename(current).toLowerCase();
+    if (entries.some((entry) => entry.name.toLowerCase() === name && entry.isSymbolicLink())) {
+      throw new Error(`runDir must not be a symbolic link or junction: ${resolved}`);
+    }
+  }
+
+  let canonical;
+  try {
+    canonical = realpathSync.native(resolved);
+  } catch (error) {
+    throw new Error(`runDir must be an existing generated run directory: ${resolved}`, { cause: error });
+  }
+  // A different canonical spelling is allowed only when it still names the
+  // same directory; a different dev+ino means a link target was followed.
+  const canonicalInfo = lstatSync(canonical);
+  const originalInfo = finalInfo ?? lstatSync(resolved);
+  if (originalInfo.dev !== canonicalInfo.dev || originalInfo.ino !== canonicalInfo.ino) {
+    throw new Error(`runDir must not be a symbolic link or junction: ${resolved}`);
+  }
+}
+
 function resolveRunDir(runDir) {
   if (typeof runDir !== "string" || !runDir.trim()) {
     throw new TypeError("runDir must be a non-empty string naming an existing generated run directory.");
@@ -31,6 +103,11 @@ function resolveRunDir(runDir) {
   }
 
   const resolved = path.resolve(runDir);
+  if (process.platform === "win32") {
+    validateWindowsRunDir(resolved);
+    return resolved;
+  }
+
   let info;
   try {
     info = lstatSync(resolved);
@@ -42,17 +119,6 @@ function resolveRunDir(runDir) {
   }
   if (!info.isDirectory()) {
     throw new Error(`runDir must be a directory: ${resolved}`);
-  }
-  if (process.platform === "win32") {
-    let canonical;
-    try {
-      canonical = realpathSync.native(resolved);
-    } catch (error) {
-      throw new Error(`runDir must be an existing generated run directory: ${resolved}`, { cause: error });
-    }
-    if (canonical.toLowerCase() !== resolved.toLowerCase()) {
-      throw new Error(`runDir must not be a symbolic link or junction: ${resolved}`);
-    }
   }
   return resolved;
 }

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.5 - 2026-12-13
+
+- Fixed PTC path handling for Windows short paths and macOS temporary-directory aliases.
+- Fixed workspace-overlap detection when nested workspaces do not exist yet.
+
 ## 0.2.4 - 2026-12-13
 
 - Added the opt-in preview npm binary `dsh-headless-execution`. Run it with
