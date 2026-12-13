@@ -73,7 +73,7 @@ function cleanupTempDirs() {
 }
 
 function makeTempDir(prefix = "dsh-execution-config-") {
-  const dir = mkdtempSync(path.join(os.tmpdir(), prefix));
+  const dir = realpathSync.native(mkdtempSync(path.join(os.tmpdir(), prefix)));
   TEMP_DIRS.push(dir);
   return dir;
 }

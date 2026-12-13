@@ -12,14 +12,18 @@
  *
  * Budgets (see docs/hardening.md):
  *   - direct runtime dependencies (dependencies + optional + bundled) <= 2
- *   - npm package unpacked size <= 250 KB (binding EXECUTION-PLAN scorecard)
- *   - npm package packed tarball size <= 250 KB
- *   - no single packed file > 100 KB (catches unnamed runtime blobs)
+ *   - bridge unpacked size <= 250 KiB: every packed file except the 9 exact
+ *     opt-in add-on paths (binding EXECUTION-PLAN scorecard)
+ *   - opt-in add-on unpacked size <= 288 KiB across exactly the 9 paths; all 9
+ *     must be present in the packed file set
+ *   - npm package packed tarball size <= 250 KiB
+ *   - no single packed file > 100 KiB (catches unnamed runtime blobs)
  *   - no runtime blob extensions / non-JSON files under runtimes/
  *   - no telemetry endpoints or obvious hardcoded secrets in src/ and bin/
  *
  * The size measurement uses `npm pack --dry-run --json`, i.e. exactly the file
- * set that `npm publish` would ship. No tarball is written.
+ * set that `npm publish` would ship. No tarball is written. The full real
+ * unpacked total is printed alongside the bridge/add-on breakdown.
  */
 
 import { spawnSync } from "node:child_process";
@@ -32,9 +36,25 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const BUDGETS = {
   maxDirectDependencies: 2,
   maxUnpackedBytes: 250 * 1024,
+  maxAddonUnpackedBytes: 288 * 1024,
   maxPackedBytes: 250 * 1024,
   maxSingleFileBytes: 100 * 1024,
 };
+
+// Exact 0.2.4 opt-in execution add-on. These are the only paths excluded from
+// the binding bridge cap; every one must be present in the packed file set.
+const ADDON_FILES = [
+  "bin/mcp-execution.mjs",
+  "src/allocation.mjs",
+  "src/batch.mjs",
+  "src/execution-config.mjs",
+  "src/execution-program-worker.mjs",
+  "src/mcp-execution.mjs",
+  "src/ptc.mjs",
+  "src/supervisor.mjs",
+  "docs/execution-preview.md",
+];
+const ADDON_FILE_SET = new Set(ADDON_FILES);
 
 // Extensions that indicate a shipped runtime/artifact blob rather than bridge code.
 const BLOB_EXTENSIONS = new Set([
@@ -93,8 +113,8 @@ function fail(message) {
 }
 
 function formatBytes(bytes) {
-  const kb = bytes / 1024;
-  return `${bytes.toLocaleString("en-US")} B (${kb.toFixed(1)} KB)`;
+  const kib = bytes / 1024;
+  return `${bytes.toLocaleString("en-US")} B (${kib.toFixed(1)} KiB)`;
 }
 
 function badge(ok) {
@@ -180,30 +200,74 @@ function checkPackageSize(pkg) {
   console.log("2/4 package size (npm pack --dry-run --json)");
   const info = runNpmPack();
   if (!info) return null;
-  const files = Array.isArray(info.files) ? info.files : [];
-  const unpacked = Number(info.unpackedSize);
-  const packed = Number(info.size);
+  const files = (Array.isArray(info.files) ? info.files : []).map((file) => ({
+    path: String(file.path).replace(/\\/g, "/"),
+    size: Number(file.size) || 0,
+  }));
+  const listedBytes = files.reduce((sum, file) => sum + file.size, 0);
+  const declaredUnpacked = Number(info.unpackedSize);
+  const unpacked = Number.isFinite(declaredUnpacked) ? declaredUnpacked : listedBytes;
+  const packed = Number(info.size) || 0;
+
+  const addonSizes = new Map();
+  for (const file of files) {
+    if (ADDON_FILE_SET.has(file.path)) {
+      addonSizes.set(file.path, (addonSizes.get(file.path) ?? 0) + file.size);
+    }
+  }
+  const addonBytes = [...addonSizes.values()].reduce((sum, size) => sum + size, 0);
+  const missingAddons = ADDON_FILES.filter((file) => !addonSizes.has(file));
+  // Subtract the add-on bytes from the real npm total so any bytes that npm
+  // counts outside the add-on allowlist still count against the bridge cap.
+  const bridgeBytes = Math.max(0, unpacked - addonBytes);
   const largest = files.reduce((max, file) => (file.size > max.size ? file : max), { path: "", size: 0 });
+  const bridgeOk = bridgeBytes <= BUDGETS.maxUnpackedBytes;
+  const addonOk = addonBytes <= BUDGETS.maxAddonUnpackedBytes;
+  const packedOk = packed <= BUDGETS.maxPackedBytes;
+  const largestOk = largest.size <= BUDGETS.maxSingleFileBytes;
 
   console.log(`   package: ${info.name}@${info.version}`);
-  console.log(`   packed tarball: ${formatBytes(packed)} (budget <= ${formatBytes(BUDGETS.maxPackedBytes)}) ${badge(packed <= BUDGETS.maxPackedBytes)}`);
-  const unpackedOk = unpacked <= BUDGETS.maxUnpackedBytes;
-  const headroom = BUDGETS.maxUnpackedBytes - unpacked;
+  console.log(`   full unpacked (npm): ${formatBytes(unpacked)} (reported total; no separate total cap)`);
+  const bridgeHeadroom = BUDGETS.maxUnpackedBytes - bridgeBytes;
   console.log(
-    `   unpacked: ${formatBytes(unpacked)} (budget <= ${formatBytes(BUDGETS.maxUnpackedBytes)}) ${badge(unpackedOk)}` +
-      (unpackedOk ? `, headroom ${formatBytes(headroom)}` : ""),
+    `   bridge unpacked (all files except ${ADDON_FILES.length} add-on paths): ${formatBytes(bridgeBytes)} (budget <= ${formatBytes(BUDGETS.maxUnpackedBytes)}) ${badge(bridgeOk)}` +
+      (bridgeOk ? `, headroom ${formatBytes(bridgeHeadroom)}` : ""),
   );
+  const addonHeadroom = BUDGETS.maxAddonUnpackedBytes - addonBytes;
+  console.log(
+    `   add-on unpacked (${ADDON_FILES.length} exact paths): ${formatBytes(addonBytes)} (budget <= ${formatBytes(BUDGETS.maxAddonUnpackedBytes)}) ${badge(addonOk)}` +
+      (addonOk ? `, headroom ${formatBytes(addonHeadroom)}` : ""),
+  );
+  console.log(`   packed tarball: ${formatBytes(packed)} (budget <= ${formatBytes(BUDGETS.maxPackedBytes)}) ${badge(packedOk)}`);
   console.log(`   entries: ${info.entryCount ?? files.length}`);
-  const largestOk = largest.size <= BUDGETS.maxSingleFileBytes;
   console.log(
     `   largest packed file: ${largest.path} ${formatBytes(largest.size)} (budget <= ${formatBytes(BUDGETS.maxSingleFileBytes)}) ${badge(largestOk)}`,
   );
+  if (listedBytes !== unpacked) {
+    console.log(`   note: npm unpackedSize ${formatBytes(unpacked)} != listed file bytes ${formatBytes(listedBytes)}`);
+  }
+  if (missingAddons.length > 0) {
+    console.log(`   missing required add-on file(s): ${missingAddons.join(", ")}`);
+  }
 
+  if (missingAddons.length > 0) {
+    for (const file of missingAddons) {
+      fail(`required opt-in add-on file missing from the npm package: ${file}`);
+    }
+  }
   if (packed > BUDGETS.maxPackedBytes) {
     fail(`packed tarball size ${formatBytes(packed)} exceeds budget ${formatBytes(BUDGETS.maxPackedBytes)}`);
   }
-  if (!unpackedOk) {
-    fail(`unpacked package size ${formatBytes(unpacked)} exceeds budget ${formatBytes(BUDGETS.maxUnpackedBytes)}`);
+  if (!bridgeOk) {
+    fail(
+      `bridge unpacked size ${formatBytes(bridgeBytes)} exceeds budget ${formatBytes(BUDGETS.maxUnpackedBytes)} ` +
+        `(full unpacked ${formatBytes(unpacked)} minus ${ADDON_FILES.length} add-on file(s) ${formatBytes(addonBytes)})`,
+    );
+  }
+  if (!addonOk) {
+    fail(
+      `opt-in add-on unpacked size ${formatBytes(addonBytes)} exceeds additive budget ${formatBytes(BUDGETS.maxAddonUnpackedBytes)}`,
+    );
   }
   if (!largestOk) {
     fail(`largest packed file ${largest.path} is ${formatBytes(largest.size)}, above the ${formatBytes(BUDGETS.maxSingleFileBytes)} per-file cap`);
@@ -332,7 +396,7 @@ function main() {
     return;
   }
   console.log(
-    `RESULT: PASS (deps <= ${BUDGETS.maxDirectDependencies}, unpacked <= 250 KB, packed <= 250 KB, no runtime blobs, no telemetry/secrets)`,
+    `RESULT: PASS (deps <= ${BUDGETS.maxDirectDependencies}, bridge unpacked <= 250 KiB, add-on unpacked <= 288 KiB across ${ADDON_FILES.length} files, packed <= 250 KiB, no runtime blobs, no telemetry/secrets)`,
   );
 }
 

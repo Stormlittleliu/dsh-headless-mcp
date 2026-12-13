@@ -60,60 +60,95 @@ fixture by platform (`process.platform === "win32" ? "mock-dsh.cmd" : "mock-dsh.
 | # | Check | Threshold | On failure |
 |---|---|---|---|
 | 1 | Direct runtime dependencies | `dependencies` + `optionalDependencies` + `bundledDependencies` <= **2** | exit 1, lists the offending names |
-| 2 | Unpacked package size | <= **250 KB** (256,000 B) | exit 1, prints measured bytes and KB |
-| 3 | Packed tarball size | <= **250 KB** (256,000 B) | exit 1, prints measured bytes and KB |
-| 4 | Largest packed file | <= **100 KB** per file | exit 1, names the file |
-| 5 | Runtime blobs | no blob extensions (`.exe`, `.dll`, `.so`, `.dylib`, `.node`, `.wasm`, archives, installers, ...); files under `runtimes/` must be JSON | exit 1, names the packaged path |
-| 6 | Telemetry | no known telemetry/analytics hosts, SDK imports, credential env names, or emit-style calls in `src/` and `bin/` | exit 1, `path:line` with masked match |
-| 7 | Secrets | no literal API keys/tokens/private-key blocks, and no hardcoded credential assignments in `src/` and `bin/` | exit 1, `path:line` with masked value |
+| 2 | Bridge unpacked size | all packed files except the 9 exact opt-in add-on paths <= **250 KiB** (256,000 B) | exit 1, prints bridge bytes and the full unpacked total |
+| 3 | Opt-in add-on unpacked size | exactly the 9 add-on paths, all required, <= **288 KiB** (294,912 B), additive to the bridge cap | exit 1, names a missing path or prints the add-on bytes |
+| 4 | Packed tarball size | <= **250 KiB** (256,000 B) | exit 1, prints measured bytes and KiB |
+| 5 | Largest packed file | <= **100 KiB** per file | exit 1, names the file |
+| 6 | Runtime blobs | no blob extensions (`.exe`, `.dll`, `.so`, `.dylib`, `.node`, `.wasm`, archives, installers, ...); files under `runtimes/` must be JSON | exit 1, names the packaged path |
+| 7 | Telemetry | no known telemetry/analytics hosts, SDK imports, credential env names, or emit-style calls in `src/` and `bin/` (including the add-on code) | exit 1, `path:line` with masked match |
+| 8 | Secrets | no literal API keys/tokens/private-key blocks, and no hardcoded credential assignments in `src/` and `bin/` (including the add-on code) | exit 1, `path:line` with masked value |
+
+The add-on set is an exact allowlist, one path each:
+
+1. `bin/mcp-execution.mjs`
+2. `src/allocation.mjs`
+3. `src/batch.mjs`
+4. `src/execution-config.mjs`
+5. `src/execution-program-worker.mjs`
+6. `src/mcp-execution.mjs`
+7. `src/ptc.mjs`
+8. `src/supervisor.mjs`
+9. `docs/execution-preview.md`
+
+The script prints the full real `unpackedSize` from npm, the bridge subtotal,
+the add-on subtotal, both headrooms, and the packed/largest-file numbers. The
+bridge subtotal is the full real unpacked total minus the add-on subtotal, so
+bytes outside the nine paths cannot escape the 250 KiB cap. The add-on cap is
+additive: the package has no separate combined-total cap, so in principle both
+caps together allow at most 538 KiB (550,912 B) unpacked. All nine paths must
+appear in the `npm pack` file set; a missing one is a failure even when the
+remaining files are small. The same nine paths are required by
+`scripts/check-runtime.mjs` in the explicit `package.json` `files` list and on
+disk, along with the `dsh-headless-execution` -> `bin/mcp-execution.mjs` bin
+mapping.
 
 The size measurement is exactly the file set `npm publish` would ship. The
-script always prints the measured values (dependency count, packed/unpacked
-bytes, entry count, largest file, number of scanned files) before the final
-`RESULT:` line, so a failure is diagnosable from CI logs alone. Matched secret
-values are masked in output and never printed in full.
+script always prints the measured values (dependency count, full/bridge/add-on
+unpacked bytes, packed bytes, entry count, largest file, number of scanned
+files) before the final `RESULT:` line, so a failure is diagnosable from CI logs
+alone. Matched secret values are masked in output and never printed in full.
 
 ### Budget provenance
 
-The 250 KB unpacked budget comes from the EXECUTION-PLAN §7 scorecard
+The 250 KiB bridge unpacked budget comes from the EXECUTION-PLAN §7 scorecard
 ("Bridge weight: unpacked package size <= 250 KB") and the Stage 1 metric
 ("bridge package unpacked size under 250 KB"). The <= 2 direct-dependency budget
 comes from the same scorecard ("Bridge deps: direct runtime dependencies
-<= 2"). The 100 KB per-file cap and the packed-size cap are defensive additions:
+<= 2"). The 100 KiB per-file cap and the packed-size cap are defensive additions:
 they catch an unnamed runtime artifact even when its extension is not in the
 blob list.
 
-Changing a budget requires updating `BUDGETS` in `scripts/check-budget.mjs`,
-this table, and the EXECUTION-PLAN scorecard. Lowering a budget is not a
-breaking change; raising one needs the same review as adding a dependency.
+The 288 KiB add-on budget is an additive allowance for the 0.2.4 opt-in
+`dsh-headless-execution` execution preview. Its scope is exactly the nine paths
+above, not a general size increase and not a replacement for the bridge cap.
+All nine are required, so the allowance cannot be claimed by shipping only the
+smallest modules. The packed, per-file, dependency, blob, telemetry, and secret
+checks are unchanged and apply to the whole package and add-on set.
+
+Changing a budget or the add-on allowlist requires updating `BUDGETS` (and
+`ADDON_FILES`) in `scripts/check-budget.mjs`, this table, and the EXECUTION-PLAN
+scorecard. Lowering a budget is not a breaking change; raising one needs the
+same review as adding a dependency.
 
 ## Current measurements
 
-Snapshot from a local run on the current checkout (2026-11-29, Node 24.x,
-Windows x64; rerun the script for live values). The snapshot includes the
-parallel Stage 0 contract docs, so a clean checkout without them measures
-slightly smaller. The numbers include this file, which is itself part of the
-packed `docs/` tree:
+Snapshot from a local `npm pack --dry-run --json` run on 0.2.4 (Node 24.x,
+Windows x64; rerun the script for live values). `docs/hardening.md` is
+repository-only and is not on the npm `files` list, so this file is not counted
+in the measurements.
 
 | Metric | Measured | Budget | Headroom |
 |---|---|---|---|
 | Direct runtime dependencies | 2 (`@modelcontextprotocol/sdk`, `zod`) | <= 2 | 0 |
-| Packed tarball | ~55.9 KB (approx.) | <= 250 KB | ~194.1 KB |
-| Unpacked package | 184,840 B (180.5 KB) | <= 250 KB | ~69.5 KB |
-| Packed entries | 56 | n/a | n/a |
-| Largest packed file | `src/mcp.mjs`, 13,797 B (13.5 KB) | <= 100 KB | ~86.5 KB |
-| Scanned source files | 12 (`src/**`, `bin/**`) | n/a | n/a |
+| Full unpacked package (reported total) | 529,470 B (517.1 KiB) | no separate total; bridge + add-on caps | n/a |
+| Bridge unpacked (all files except the 9 add-on paths) | 250,908 B (245.0 KiB) | <= 250 KiB | 5,092 B (5.0 KiB) |
+| Add-on unpacked (9 exact paths) | 278,562 B (272.0 KiB) | <= 288 KiB | 16,350 B (16.0 KiB) |
+| Packed tarball | 134,878 B (131.7 KiB) | <= 250 KiB | 121,122 B (118.3 KiB) |
+| Packed entries | 78 | n/a | n/a |
+| Largest packed file | `src/supervisor.mjs`, 67,439 B (65.9 KiB) | <= 100 KiB | 34,961 B (34.1 KiB) |
+| Scanned source files | 26 (`src/**`, `bin/**`; add-on code included) | n/a | n/a |
 | Telemetry/secret findings | 0 | 0 | n/a |
 
 Notes:
 
-- The bridge tarball contains JS, Markdown, JSON schema, SVG assets and
-  `runtimes/manifest.json` only. No DSH runtime binaries are bundled; the
-  runtime is resolved at execution time (local DSH or pinned npx bootstrap).
+- The package contains the bridge plus the nine opt-in add-on files: JavaScript,
+  Markdown, JSON schema, SVG assets and `runtimes/manifest.json`. No DSH runtime
+  binaries are bundled; the runtime is resolved at execution time (local DSH or
+  pinned npx bootstrap).
 - Packed/unpacked size can drift by a few hundred bytes between npm versions;
   the `budget` job is pinned to one canonical runner (Linux, Node 24) so the
   gate is stable. Other matrix cells still run `npm run pack:check`.
-- `src/mcp.mjs` and `src/core.mjs` are the largest source files; keep new
+- `src/supervisor.mjs` is the largest shipped source file; keep new
   documentation and fixtures out of the `files` list in `package.json` unless
   users need them at runtime.
 
@@ -123,11 +158,13 @@ Enforced by the budget gate or by existing checks/tests:
 
 | Invariant | Where it is enforced |
 |---|---|
-| No telemetry or analytics endpoints in shipped source | Gate check 6 (`src/`, `bin/`) |
-| No credentials or key literals in shipped source | Gate check 7 (`src/`, `bin/`) |
-| No runtime blobs in the npm package | Gate checks 5; `runtimes/manifest.json` is data only |
+| No telemetry or analytics endpoints in shipped source | Gate check 7 (`src/`, `bin/`, including add-on code) |
+| No credentials or key literals in shipped source | Gate check 8 (`src/`, `bin/`, including add-on code) |
+| No runtime blobs in the npm package | Gate check 6; `runtimes/manifest.json` is data only |
 | Direct runtime dependency count stays <= 2 | Gate check 1 |
-| Bridge package stays under 250 KB unpacked | Gate checks 2-4 |
+| Bridge package stays under 250 KiB unpacked, excluding the 9 add-on paths | Gate check 2 |
+| Opt-in execution add-on is exactly 9 required, allowlisted files and stays under 288 KiB | Gate check 3; `scripts/check-runtime.mjs` |
+| Whole package packed tarball stays under 250 KiB and no file exceeds 100 KiB | Gate checks 4-5 |
 | Task text is not stored in the ledger by default (SHA-256 hash + length only) | `src/ledger.mjs`; `test/core.test.mjs` ("ledger stores task hashes, not task text") |
 | Opt-in task previews are redacted (`sk-`, `ghp_` shapes) | `src/ledger.mjs` `taskHash`/preview path; `test/core.test.mjs` |
 | `DEEPSEEK_API_KEY` is read from env/credentials and injected only into the spawned child | `src/core.mjs` `readDeepSeekKey` / run env |
@@ -155,9 +192,9 @@ These are deliberate limits of this stage, not silent failures:
 3. **The telemetry/secret scan is heuristic.** It catches known hosts, SDK
    imports, token shapes and hardcoded credential assignments; it is not a
    proof of absence and does not replace review. It scans the working tree
-   `src/` and `bin/` only: no git history, no runtime artifacts (owned by the
-   Stage 2/3 builder), no dependency tree. A deliberately obfuscated secret
-   could still pass.
+   `src/` and `bin/` only, including the add-on code shipped from those trees:
+   no git history, no runtime artifacts (owned by the Stage 2/3 builder), no
+   dependency tree. A deliberately obfuscated secret could still pass.
 4. **CI does not run the real DSH CLI or an npx bootstrap.** Doing so would
    need network and a pinned upstream install; the matrix uses the mock runtime
    so failures are attributable to the bridge. The manual npx smoke test stays
@@ -184,9 +221,15 @@ These are deliberate limits of this stage, not silent failures:
 - **Dependency count**: remove the dependency, make it an optional/prebuilt
   runtime instead of a bridge dependency, or (last resort) revise the budget
   through the review in "Budget provenance".
-- **Unpacked/packed size**: inspect the failing file list with
+- **Bridge unpacked size**: inspect the failing non-add-on files with
   `npm pack --dry-run --json`; trim generated docs, move dev-only material out
   of `files`, or delete stale assets. Do not raise the budget to hide drift.
+- **Add-on unpacked size**: the nine paths are fixed and all are required;
+  reduce the add-on code/docs or revisit the 288 KiB allowance through the
+  review in "Budget provenance". Removing a required path is not a size fix:
+  the gate fails when any of the nine is missing.
+- **Packed size**: the whole package tarball, including the add-ons, must stay
+  at or below 250 KiB. Trim files rather than raising the cap.
 - **Runtime blob**: find the packaged path, remove it from `package.json`
   "files" and from the tree, and let the runtime adapter fetch/verify artifacts
   at install time (checksums live in `runtimes/manifest.json`).

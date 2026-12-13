@@ -7,12 +7,15 @@ separate operations:
   queues them for an authorized existing DSH desktop session. DSH may load or
   resume an existing session upon admission; the host makes no promise that it
   is already open.
-- **Execution, upcoming:** optional configured executors submit tasks to DSH
-  desktop sessions and expose correlated status and, on completion, the final
-  report.
+- **Execution, opt-in in 0.1.1:** optional configured executors submit tasks to
+  DSH desktop sessions and expose correlated status and, on completion, the
+  final report.
 
-The published 0.1.0 package supports send only. Execution requires an updated
-host and an updated MCP package when released; it is not available in 0.1.0.
+The published 0.1.0 package remains send only. The 0.1.1 package adds opt-in
+execution when `executors` is configured; without it, behavior is unchanged from
+0.1.0. Execution is paired with `dsh-headless-mcp@0.2.4`, which registers the
+`dsh_desktop_execute` and `dsh_desktop_result` tools when its optional desktop
+client is configured.
 
 Neither operation runs a GUI, opens Desktop or a window, selects or activates a
 desktop target, or contacts a remote service. Send only delivers a message; it
@@ -29,7 +32,7 @@ its `npm pack` file set. Build and install this directory separately.
 |---|---|
 | Package name | `dsh-desktop-session-host` |
 | Cordis row ID | `dsh-desktop-session-host` |
-| Startup config | `port`, `token`, non-empty `allowedSessionIds`; optional `executors` for upcoming execution |
+| Startup config | `port`, `token`, `allowedSessionIds` (non-empty unless `executors` is configured); optional `executors` for opt-in execution |
 | Default row state | `disabled: true` |
 
 The package's own `cordis.patch.yml` inserts only the disabled row:
@@ -41,16 +44,16 @@ The package's own `cordis.patch.yml` inserts only the disabled row:
       disabled: true
 ```
 
-It contains no default config. Enabling the row without all three required
-startup settings below makes the plugin fail to start. `executors` is optional;
-without it, execution is disabled and send behavior is unchanged. A disabled row
-starts no listener and consumes no port.
+It contains no default config. Enabling the row without the required startup
+settings below makes the plugin fail to start. `executors` is optional; without
+it, execution is disabled and send behavior is unchanged. A disabled row starts
+no listener and consumes no port.
 
 ## Build and install for DSH Desktop
 
-These instructions install a published host tarball. Execution needs a tarball
-from the release that adds it, plus the matching updated MCP package; a 0.1.0
-host cannot execute tasks.
+These instructions install a published host tarball. Execution in 0.1.1 needs
+the 0.1.1 host tarball plus `dsh-headless-mcp@0.2.4`; a 0.1.0 host cannot
+execute tasks.
 
 Close DSH Desktop first, and make sure `$DSH_HOME/profiles/desktop` is already
 initialized. From the repository root, create the tarball:
@@ -91,18 +94,20 @@ Override the same row ID in the desktop profile layer,
       - "<existing-authorized-session-id>"
 ```
 
-Startup requires all three settings: `port` is an integer from 1 to 65535,
-`token` is exactly 64 hexadecimal characters, and `allowedSessionIds` is a
-non-empty array of valid session IDs. Keep the row ID; it matches the package
-name. In 0.1.0, use only the send-only config above; `executors` is honored only
-by the updated host. Do not enable the row unless you intend to run the loopback
-listener.
+Startup requires `port`, `token`, and `allowedSessionIds`: `port` is an integer
+from 1 to 65535, `token` is exactly 64 hexadecimal characters, and
+`allowedSessionIds` is an array of valid session IDs, non-empty unless at least
+one executor is configured. Keep the row ID; it matches the package name. The
+send-only config above remains valid in 0.1.1; add `executors` to opt in to
+execution. A 0.1.0 host ignores `executors`. Do not enable the row unless you
+intend to run the loopback listener.
 
 ## Optional execution executors
 
-Execution requires at least one configured executor in `executors`; omit the
-field for send-only behavior. Each entry maps a caller-visible executor `id` to
-one registered native workspace and one dedicated session:
+Execution is opt-in and requires at least one configured executor in
+`executors`; omit the field for send-only behavior. Each entry maps a
+caller-visible executor `id` to one registered native workspace and one dedicated
+session:
 
 ```yaml
 - id: dsh-desktop-session-host
@@ -152,8 +157,8 @@ address, a named pipe, or a Unix socket. The routes are:
 | Route | Operation | Availability |
 |---|---|---|
 | `POST /v1/messages` | Send | 0.1.0, unchanged |
-| `POST /v1/execute` | Submit execution | Upcoming updated host |
-| `POST /v1/result` | Query execution | Upcoming updated host |
+| `POST /v1/execute` | Submit execution | 0.1.1, only with configured `executors` |
+| `POST /v1/result` | Query execution | 0.1.1, only with configured `executors` |
 
 All routes use the same local bearer protocol:
 
@@ -230,11 +235,12 @@ replay a request, and do not fall back to another transport, session, or local
 execution. A caller may retry later only as an explicit new operation using the
 same pair for the same original intent.
 
-## Execution (upcoming)
+## Opt-in execution (0.1.1)
 
-Execution requires the updated host and MCP package when released. It is enabled
-only by configured `executors`; a caller cannot address an arbitrary workspace
-or session.
+Execution is opt-in in 0.1.1 and paired with `dsh-headless-mcp@0.2.4`. It is
+enabled only by configured `executors`; without them, `/v1/execute` and
+`/v1/result` return `404 NOT_FOUND`, and a caller cannot address an arbitrary
+workspace or session.
 
 `dsh_desktop_execute` (MCP) and `POST /v1/execute` take `executorId`,
 `requestId`, and `task`. The host creates or reuses the executor's named session
@@ -299,7 +305,10 @@ secrets:
 
 The execution routes use the same bearer authentication and JSON error
 envelope. A rejected request is an error, not a result status. Result statuses
-above are payload values, not HTTP error codes. The `allowedSessionIds` check
+above are payload values, not HTTP error codes. In addition to the shared
+request, authentication, body-size, and busy codes, execution can return
+`403 EXECUTOR_NOT_ALLOWED`, `404 WORKSPACE_NOT_FOUND` or `SESSION_NOT_FOUND`,
+`502 EXECUTION_UNAVAILABLE`, or `502 CANCELLED`. The `allowedSessionIds` check
 applies only to send; executor authorization comes from the host's `executors`
 config, not `allowedSessionIds`.
 
@@ -327,28 +336,29 @@ a remote-control endpoint and is not reachable from another machine.
 
 ## Root MCP configuration
 
-The root MCP server can optionally send, and with updated packages execute,
-through this host. Set both variables in the MCP client environment:
+The root MCP server can optionally send, and with `dsh-headless-mcp@0.2.4` and a
+0.1.1 host execute, through this host. Set both variables in the MCP client
+environment:
 
 ```text
 DSH_DESKTOP_URL=http://127.0.0.1:<port>
 DSH_DESKTOP_TOKEN=<the same dedicated 64-hex token as the host config>
 ```
 
-With both variables set, the published 0.1.0 optional `dsh_desktop_send` MCP
-tool takes only `sessionId`, `requestId`, and `text`.
+With both variables set, the optional `dsh_desktop_send` MCP tool takes only
+`sessionId`, `requestId`, and `text`. It is available in 0.1.0 and later.
 
-An updated MCP package also exposes these tools when the host supports
-execution:
+`dsh-headless-mcp@0.2.4` also exposes these opt-in desktop executor tools:
 
 | Tool | Inputs | Behavior |
 |---|---|---|
 | `dsh_desktop_execute` | `executorId`, `requestId`, `task` | Creates/reuses the named session and submits asynchronously |
 | `dsh_desktop_result` | `executorId`, `requestId` | Returns status and, only on `completed`, the matching final report |
 
-The execution tools are absent from 0.1.0 and require both updated packages.
-They use the same `DSH_DESKTOP_URL` and `DSH_DESKTOP_TOKEN`; no additional
-environment variables, model settings, or auth settings are needed.
+These tools are part of `dsh-headless-mcp@0.2.4`, and execution also requires
+the 0.1.1 host with configured `executors`. They use the same
+`DSH_DESKTOP_URL` and `DSH_DESKTOP_TOKEN`; no additional environment variables,
+model settings, or auth settings are needed.
 
 `<port>` must be the configured `port`. `DSH_DESKTOP_TOKEN` must be exactly the
 same dedicated token as the host's `token`; do not reuse a model-provider key,
@@ -368,7 +378,8 @@ loopback and temporary resources only:
 node --test packages/desktop-host/test/host.test.mjs
 ```
 
-`npm pack ./packages/desktop-host` packs `index.mjs`, `cordis.patch.yml`,
-`package.json`, and this README. The root scripts also syntax-check
-`packages/desktop-host/index.mjs` and the MCP client at
-`src/desktop-client.mjs`. The root `npm pack` does not include this directory.
+`npm pack ./packages/desktop-host` packs `index.mjs`, `execution.mjs`,
+`turn-result.mjs`, `cordis.patch.yml`, `package.json`, this README, and
+`LICENSE`. The root scripts also syntax-check `packages/desktop-host/index.mjs`
+and the MCP client at `src/desktop-client.mjs`. The root `npm pack` does not
+include this directory.

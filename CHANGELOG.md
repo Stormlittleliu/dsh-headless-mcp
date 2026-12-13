@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.2.4 - 2026-12-13
+
+- Added the opt-in preview npm binary `dsh-headless-execution`. Run it with
+  `npm exec --yes --package=dsh-headless-mcp@0.2.4 -- dsh-headless-execution`.
+  The default `dsh-headless-mcp` server, `dsh-headless` CLI, and existing tools
+  are unchanged; the default package and preview add no desktop dependency.
+  See `docs/execution-preview.md`.
+- Preview execution: owner-configured named roots and fixed verification command
+  IDs, bounded deadlines, at most one automatic same-session repair after a
+  definite verification failure, batches of 1-8 items, bounded read/search
+  `dsh_program`, opt-in native PTC, and plan-only `dsh_allocate`.
+- Verification and cleanup are conservative: timeouts, aborts, spawn failures,
+  missing exit codes, and unconfirmed cleanup are uncertain, do not trigger
+  repair, and can quarantine the scope instead of being reported as success.
+  Detached descendants cannot be proven stopped.
+- Added opt-in desktop executor tools `dsh_desktop_execute` and
+  `dsh_desktop_result` alongside `dsh_desktop_send`. They register only when
+  `DSH_DESKTOP_URL` and a valid `DSH_DESKTOP_TOKEN` are set, and need the
+  opt-in `dsh-desktop-session-host@0.1.1`; the published 0.1.0 host remains
+  send-only.
+
 ## 0.2.3 - 2026-12-01
 
 - Windows subprocesses resolve `ComSpec` with a `SystemRoot`/`cmd.exe` fallback; child processes use `windowsHide`.

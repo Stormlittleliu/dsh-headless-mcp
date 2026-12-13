@@ -10,6 +10,7 @@ import {
   openSync,
   readFileSync,
   readdirSync,
+  realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -49,7 +50,7 @@ const DEFAULT_PATCH = [
 ].join("\n");
 
 function makeWorkspace(t) {
-  const root = mkdtempSync(path.join(os.tmpdir(), "dsh-ptc-test-"));
+  const root = realpathSync.native(mkdtempSync(path.join(os.tmpdir(), "dsh-ptc-test-")));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const runDir = path.join(root, "20260101-000000-ptc001");
   mkdirSync(runDir);
@@ -278,7 +279,7 @@ test(
     assert.ok(path.isAbsolute(cli), "DSH_PTC_FIXTURE_CLI must be an absolute path");
     assert.ok(existsSync(cli), `DSH_PTC_FIXTURE_CLI not found: ${cli}`);
 
-    const root = mkdtempSync(path.join(os.tmpdir(), "dsh-ptc-runtime-"));
+    const root = realpathSync.native(mkdtempSync(path.join(os.tmpdir(), "dsh-ptc-runtime-")));
     t.after(() => rmSync(root, { recursive: true, force: true }));
 
     const dshHome = path.join(root, "dsh-home");

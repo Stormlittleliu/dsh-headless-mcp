@@ -6,6 +6,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -81,7 +82,7 @@ function fixtureEnv(extra = {}) {
 }
 
 function makeWorkspace(name, overrides = {}) {
-  const base = mkdtempSync(path.join(os.tmpdir(), `dsh-exec-${name}-`));
+  const base = realpathSync.native(mkdtempSync(path.join(os.tmpdir(), `dsh-exec-${name}-`)));
   const stateDir = path.join(base, "state");
   const a = path.join(base, "a");
   const b = path.join(base, "b");

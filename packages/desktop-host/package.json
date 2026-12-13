@@ -1,6 +1,6 @@
 {
   "name": "dsh-desktop-session-host",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Local loopback Cordis host that queues explicit messages into an existing DSH desktop session.",
   "type": "module",
   "main": "index.mjs",

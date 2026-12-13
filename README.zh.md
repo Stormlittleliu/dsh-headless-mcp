@@ -119,6 +119,24 @@ npm run integrations:check
 | `dsh_runtime` | 查看 DSH 后端或 bootstrap 钉住版本的运行时 |
 | `dsh_doctor` | 检查 dsh、凭据、权限、代理、ledger |
 
+## 执行预览（可选 opt-in）
+
+`dsh-headless-mcp@0.2.4` 还提供可选的 stdio 二进制 `dsh-headless-execution`：
+
+```bash
+npm exec --yes --package=dsh-headless-mcp@0.2.4 -- dsh-headless-execution
+```
+
+它读取所有者编写的 `DSH_EXECUTION_CONFIG`，提供监督任务工具
+（`dsh_start` / `dsh_status` / `dsh_cancel` / `dsh_resume`）、`dsh_batch`、
+`dsh_program` 和只返回计划的 `dsh_allocate`；验收命令固定，带有时限，并在确定
+验收失败后最多修复一次，还可选启用 native PTC。默认 server/CLI 和现有工具
+保持不变；默认安装和执行预览都不依赖 DSH 桌面端。可选桌面执行器
+（`dsh_desktop_send` / `dsh_desktop_execute` / `dsh_desktop_result`）仅在配置
+`DSH_DESKTOP_URL` 和有效的 `DSH_DESKTOP_TOKEN` 时注册，并且需要可选的 0.1.1
+桌面 host（0.1.0 仅支持发送）。详见
+[docs/execution-preview.md](docs/execution-preview.md)。
+
 ## Plan → execute → verify
 
 `dsh_run_plan` 接受 planner 产出的 JSON：
@@ -135,8 +153,8 @@ npm run integrations:check
 }
 ```
 
-执行器把 plan 当权威，报告偏离；server 会独立跑验收（显式传 `verify`），
-不会只相信执行器自述。
+执行器把 plan 当权威并报告偏离；`acceptance` 只作为执行器提示。要独立验收需显式
+传 `verify`：server 在运行成功后执行该命令，不会自行执行 `plan.acceptance`。
 
 ## Usage ledger
 
@@ -261,14 +279,15 @@ DSH 使用你传入的权限预设（默认 `workspace-write`）。执行器是�
 
 server 只在有 DeepSeek 凭据时把 `DEEPSEEK_API_KEY` 注入子进程；其它 provider 的 key
 留在继承的环境变量或 DSH profile 中，不记录、不写 ledger、不由 `dsh_auth` 返回；
-v0.1 只走 stdio，不监听端口。详见 [SECURITY.md](SECURITY.md)。
+bridge 只走 stdio，不监听端口。详见 [SECURITY.md](SECURITY.md)。
 
 ## 兼容性
 
 - DSH 0.2.x headless profile
 - Windows / macOS / Linux
 - 支持 stdio 的 MCP 客户端（Codex、Claude Code、Cursor、自定义）
-- 不使用 DSH 插件 API 或私有服务，只用公开 `dsh` CLI
+- 默认 headless 路径不使用 DSH 插件 API 或私有服务，只用公开 `dsh` CLI；
+  可选桌面桥接会访问本地配置的 Cordis host
 
 ## 和同类项目的关系
 

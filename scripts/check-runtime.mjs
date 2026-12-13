@@ -63,9 +63,9 @@ for (const file of legacyFiles) {
   assert.ok(existsSync(path.join(root, file)), `${file} must exist on disk`);
 }
 
-// Preview-only execution modules and the preview entry must never ship, and
-// broad directory entries must not replace the explicit allowlist.
-const previewOnlyFiles = [
+// Opt-in 0.2.4 execution add-on: the new bin, its modules, and the preview
+// document. All nine must be explicitly allowlisted and present on disk.
+const executionFiles = [
   "bin/mcp-execution.mjs",
   "src/allocation.mjs",
   "src/batch.mjs",
@@ -74,16 +74,30 @@ const previewOnlyFiles = [
   "src/mcp-execution.mjs",
   "src/ptc.mjs",
   "src/supervisor.mjs",
+  "docs/execution-preview.md",
 ];
-for (const file of previewOnlyFiles) {
-  assert.equal(pkg.files.includes(file), false, `package.json files must not include preview-only ${file}`);
+
+assert.equal(
+  pkg.bin?.["dsh-headless-execution"],
+  "bin/mcp-execution.mjs",
+  'package.json bin must map dsh-headless-execution to bin/mcp-execution.mjs',
+);
+
+for (const file of [...legacyFiles, ...executionFiles]) {
+  assert.ok(pkg.files.includes(file), `package.json files must explicitly include ${file}`);
+  assert.ok(existsSync(path.join(root, file)), `${file} must exist on disk`);
 }
+
+// Broad directory entries must not replace the explicit allowlist, and only
+// the legacy plus opt-in execution source/bin files may ship.
 assert.equal(pkg.files.includes("src/"), false, 'package.json files must not include broad "src/"');
 assert.equal(pkg.files.includes("bin/"), false, 'package.json files must not include broad "bin/"');
 
-const legacySet = new Set(legacyFiles);
+const allowedSourceEntries = new Set([...legacyFiles, ...executionFiles]);
 for (const file of pkg.files.filter((entry) => entry.startsWith("src/") || entry.startsWith("bin/"))) {
-  assert.ok(legacySet.has(file), `package.json files must not ship unexpected source entry ${file}`);
+  assert.ok(allowedSourceEntries.has(file), `package.json files must not ship unexpected source entry ${file}`);
 }
 
-console.log(`runtime manifest ok: ${DSH_PACKAGE}@${DSH_VERSION} (${manifest.prebuilt.length} prebuilt)`);
+console.log(
+  `runtime manifest ok: ${DSH_PACKAGE}@${DSH_VERSION} (${manifest.prebuilt.length} prebuilt); opt-in execution add-on: ${executionFiles.length} files`,
+);
