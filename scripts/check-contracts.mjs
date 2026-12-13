@@ -216,6 +216,20 @@ const LOGS_SCHEMA = {
   additionalProperties: true,
 };
 
+const TIMINGS_SCHEMA = {
+  type: "object",
+  properties: {
+    spawn: { type: ["integer", "null"], minimum: 0 },
+    firstEvent: { type: ["integer", "null"], minimum: 0 },
+    firstTool: { type: ["integer", "null"], minimum: 0 },
+    final: { type: ["integer", "null"], minimum: 0 },
+    exit: { type: ["integer", "null"], minimum: 0 },
+    close: { type: ["integer", "null"], minimum: 0 },
+    deadline: { type: ["integer", "null"], minimum: 0 },
+  },
+  additionalProperties: true,
+};
+
 export const RUN_RESULT_SCHEMA = {
   type: "object",
   required: [
@@ -242,6 +256,14 @@ export const RUN_RESULT_SCHEMA = {
     exitCode: { type: ["integer", "null"] },
     timedOut: { type: "boolean" },
     reason: { type: ["string", "null"] },
+    finalReason: { type: ["string", "null"] },
+    reportReceived: { type: "boolean" },
+    aborted: { type: "boolean" },
+    timings: TIMINGS_SCHEMA,
+    deadlinePhase: { type: ["string", "null"] },
+    drainTimedOut: { type: "boolean" },
+    cleanupConfirmed: { type: "boolean" },
+    stdinError: { type: ["string", "null"] },
     sessionId: { type: ["string", "null"] },
     text: { type: "string" },
     usage: USAGE_SCHEMA,
@@ -292,6 +314,14 @@ export const REPRESENTATIVE_RUN_RESULT = {
   runDir: SAMPLE_RUN_DIR,
   logs: sampleLogs(SAMPLE_RUN_DIR),
   stderrTail: "",
+  finalReason: "completed",
+  reportReceived: true,
+  aborted: false,
+  timings: { spawn: 0, firstEvent: 4, firstTool: 12, final: 118, exit: 122, close: 124, deadline: null },
+  deadlinePhase: null,
+  drainTimedOut: false,
+  cleanupConfirmed: true,
+  stdinError: null,
 };
 
 export const REPRESENTATIVE_TIMEOUT_RESULT = {
@@ -305,6 +335,14 @@ export const REPRESENTATIVE_TIMEOUT_RESULT = {
   usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, totalTokens: 0 },
   tools: {},
   wallSeconds: 1800,
+  finalReason: null,
+  reportReceived: false,
+  aborted: false,
+  timings: { spawn: 0, firstEvent: null, firstTool: null, final: null, exit: null, close: null, deadline: 1800000 },
+  deadlinePhase: "before-first-event",
+  drainTimedOut: false,
+  cleanupConfirmed: true,
+  stdinError: null,
 };
 
 export const REPRESENTATIVE_RUN_PLAN_RESULT = {
@@ -419,6 +457,36 @@ export function validateRunResult(result, { at = "runResult" } = {}) {
   }
   if (result.ok && (result.reason === "error" || result.reason === "aborted")) {
     errors.push(`${at}.ok: true conflicts with reason "${result.reason}"`);
+  }
+  if (result.timedOut && result.reason !== "timeout") {
+    errors.push(`${at}.reason: timedOut requires exactly "timeout" (got ${JSON.stringify(result.reason)})`);
+  }
+  if (!result.timedOut && result.reason === "timeout") {
+    errors.push(`${at}.reason: "timeout" requires timedOut: true`);
+  }
+  if (result.aborted === true && result.reason !== "aborted") {
+    errors.push(`${at}.reason: aborted requires exactly "aborted" (got ${JSON.stringify(result.reason)})`);
+  }
+  if (result.ok && result.reportReceived === false) {
+    errors.push(`${at}.ok: true requires reportReceived: true`);
+  }
+  if (result.timings !== undefined) {
+    if (!isPlainObject(result.timings)) {
+      errors.push(`${at}.timings: object`);
+    } else {
+      if (result.timings.spawn !== 0) errors.push(`${at}.timings.spawn: must be 0`);
+      for (const [key, value] of Object.entries(result.timings)) {
+        if (value !== null && (!Number.isInteger(value) || value < 0)) {
+          errors.push(`${at}.timings.${key}: must be a non-negative integer or null`);
+        }
+      }
+    }
+  }
+  if (result.deadlinePhase !== undefined && result.deadlinePhase !== null && typeof result.deadlinePhase !== "string") {
+    errors.push(`${at}.deadlinePhase: string or null`);
+  }
+  if (result.timedOut && result.deadlinePhase === null) {
+    errors.push(`${at}.deadlinePhase: required when timedOut is true`);
   }
   const expectedLogs = { prompt: "prompt.txt", stdout: "stdout.jsonl", stderr: "stderr.log", result: "result.json" };
   for (const [key, basename] of Object.entries(expectedLogs)) {

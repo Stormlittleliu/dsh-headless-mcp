@@ -42,7 +42,23 @@ callers, written to `<runDir>/result.json`, and mapped additively into ledger ro
     "stderr": "...\\stderr.log",
     "result": "...\\result.json"
   },
-  "stderrTail": ""                               // last up to 8 non-empty stderr lines
+  "stderrTail": "",                              // last up to 8 non-empty stderr lines
+  "finalReason": "completed",                    // last final.reason.kind, even if late
+  "reportReceived": true,                        // a final event (or NDJSON tail) was parsed
+  "aborted": false,                              // cancellation won the terminal latch
+  "timings": {                                   // relative elapsed milliseconds from spawn
+    "spawn": 0,
+    "firstEvent": 4,
+    "firstTool": 12,
+    "final": 118,
+    "exit": 122,
+    "close": 124,
+    "deadline": null
+  },
+  "deadlinePhase": null,                         // null unless the deadline won
+  "drainTimedOut": false,                        // post-exit close grace expired
+  "cleanupConfirmed": true,                      // ordinary exit observed, or stop proven; never when drainTimedOut
+  "stdinError": null                             // EPIPE/stream error code, non-fatal
 }
 ```
 
@@ -50,11 +66,19 @@ callers, written to `<runDir>/result.json`, and mapped additively into ledger ro
 
 | Field | Type | Required | Invariant |
 |---|---|---|---|
-| `ok` | boolean | yes | `exitCode === 0 && !timedOut && final event seen && reason not "error"/"aborted"`. Never true for a timeout, crash, or missing final event. |
-| `exitCode` | integer or null | yes | Child close code. `-1` when spawn failed; `null` when killed by signal (POSIX). May be non-zero even when `ok` is false for non-process reasons. |
-| `timedOut` | boolean | yes | True only when the bridge's own timer fired. |
-| `reason` | string or null | yes | `"timeout"` when the bridge timed out; otherwise `final.reason.kind` from DSH (`"completed"`, `"error"`, `"aborted"`, …) or null if no final event. Open string owned by DSH: consumers must not hard-fail on unknown values. |
-| `sessionId` | string or null | yes | DSH session id. Taken from the `session` event, the `final` event, or the `--session-id` argument; null if none. |
+| `ok` | boolean | yes | `exitCode === 0 && !timedOut && !aborted && reportReceived && reason not "error"/"aborted"`. Never true for a timeout, abort, crash, or missing final event. |
+| `exitCode` | integer or null | yes | Child close code, the exit code observed before close, or `-1` when spawn failed. `null` when killed by signal (POSIX). May be non-zero even when `ok` is false for non-process reasons. |
+| `timedOut` | boolean | yes | True only when the lifecycle deadline won; an exit/error or abort observed first prevents a late deadline from changing the winner. |
+| `reason` | string or null | yes | Exactly `"timeout"` when the deadline won and exactly `"aborted"` when the abort signal won; otherwise the last `final.reason.kind` from DSH (`"completed"`, `"error"`, `"aborted"`, …) or null if no final event. A late final never changes a timeout winner. Open string for DSH-owned values: consumers must not hard-fail on unknown values. |
+| `finalReason` | string or null | no | Last observed `final.reason.kind`, retained even when the final event arrived after the timeout/abort latch. `null` when no final was seen. |
+| `reportReceived` | boolean | no | True iff at least one `final` event was parsed, including a final NDJSON line without a trailing newline. |
+| `aborted` | boolean | no | True iff the caller's `signal` won the terminal latch. |
+| `timings` | object | no | Relative elapsed milliseconds from spawn. All keys are present; unobserved values are `null`: `spawn` (always 0), `firstEvent`, `firstTool`, `final`, `exit`, `close`, `deadline`. |
+| `deadlinePhase` | string or null | no | On a deadline winner, one of `before-first-event` (no NDJSON event yet), `before-final` (events seen, no final), or `after-final` (final seen but the process did not exit); `null` otherwise. |
+| `drainTimedOut` | boolean | no | True when the post-exit `close` event did not arrive within the independent bounded drain grace, so stdout/stderr were destroyed. When true, `cleanupConfirmed` is always `false`. |
+| `cleanupConfirmed` | boolean | no | True only when the exact own child was observed terminated **and** cleanup is proven. An ordinary successful exit proves itself and needs no stop. A stop required by timeout, abort, error, or an explicit `kill()` is proven only by a successful stop mechanism: Windows requires `taskkill` to exit `0` with no timeout and no spawn/close error; POSIX requires the process-group signal to succeed, with no fallback failure. A stop that lost a race to an already-exited child, a failed or hung kill, a POSIX per-child fallback, or any `drainTimedOut` yields `false`. This says nothing about detached grandchildren that escaped the process tree or group. |
+| `stdinError` | string or null | no | `EPIPE`/stream error code seen while writing the prompt, or null. A closed stdin never crashes the bridge or changes the terminal winner. |
+| `sessionId` | string or null | yes | DSH session id. Taken from the `session` event, falling back to the `final` event's `sessionId`, then the `--session-id` argument; null if none. |
 | `text` | string | yes | Final assistant text, `""` when absent. In `runPlan()`/`scout()` this is the plan/scout report, not the raw task. |
 | `usage` | object | yes | Sum of `usage` from `status` events. Keys `inputTokens`, `outputTokens`, `cacheReadTokens`, `cacheWriteTokens`, `totalTokens`, each a non-negative integer (0 when absent). Extra keys allowed additively. |
 | `tools` | object | yes | Map of tool name -> non-negative integer call count, from `tool_call` events. Empty object when no tools were called. |
@@ -79,13 +103,54 @@ fields that remain optional for generic consumers.
 |---|---|---|
 | `runHeadless` | — | base contract |
 | `runPlan` | `plan: { goal: string, steps: integer }` | The validated plan summary (`steps` is a count; the full plan is in `prompt.txt`). |
-| `runPlan` | `verify: object \| null` | Result of the acceptance command (`runShell()`): `{ command, exitCode, ok, timedOut, wallSeconds, output }`, or null when no `verify` was requested. |
+| `runPlan` | `verify: object \| null` | Result of the acceptance command (`runShell()`): legacy shape `{ command, exitCode, ok, timedOut, wallSeconds, output }`, or null when no `verify` was requested **or the headless run did not succeed**. |
 | `scout` | `contextPath: string`, `context: string` | Where the rendered context pack was written and its text. `contextPath` defaults to `<runDir>/CONTEXT.md`; it is only written when `ok` and there is text. |
 
-`runPlan()` may flip `ok` to false when execution succeeded but `verify` failed, and
-rewrites `<runDir>/result.json` with the combined object. `runHeadless()` writes
+`runPlan()` may flip `ok` to false when execution succeeded but `verify.ok` is
+false, and rewrites `<runDir>/result.json` with the combined object. Verification
+runs only after a successful headless result; it is deterministic and is not run
+after a timeout, abort, crash, or missing report. `runHeadless()` writes
 `result.json` before returning; the file therefore matches whichever producer ran
 last.
+
+## Lifecycle and progress callback
+
+`runHeadless()` accepts optional `signal` (an `AbortSignal`), `onEvent`,
+`drainGraceMs`, and `killGraceMs`. The first of child exit/error, the deadline, or
+the abort signal wins a monotonic terminal latch. An `exit` clears the execution
+timer immediately. After exit, logs drain until `close` with an independent
+bounded grace; expiry sets `drainTimedOut`, destroys the pipes, and forces
+`cleanupConfirmed` to `false`. POSIX runs use a detached process group; cleanup
+requires the group signal to succeed and the own child's termination to be
+observed, and a per-child fallback is best-effort only and never confirms
+cleanup. Windows cleanup uses an asynchronous hidden
+`taskkill /PID <own-pid> /T /F`; it confirms only when `taskkill` exits `0`
+without timeout or error **and** the own child's termination is observed. A stop
+that races an already-exited child, or a failed/hung kill, is not proof of
+cleanup. Neither platform guarantees detached grandchildren that escaped the
+process group/tree. A late `final` event is still parsed into `text`,
+`finalReason`, `reportReceived`, and `sessionId`, but cannot change `reason`,
+`timedOut`, or `ok`.
+
+`onEvent` is advisory and may be synchronous or return a promise; callback errors
+are swallowed. It receives only sanitized progress, never raw transcript events:
+
+```jsonc
+{
+  "type": "tool_call",       // parsed NDJSON event type
+  "elapsedMs": 42,           // monotonic milliseconds since spawn
+  "sessionId": "session-…",  // present once known
+  "counts": {
+    "events": 3,             // parsed events so far
+    "tools": 1,              // total tool_call events
+    "toolCalls": 1,          // alias of tools
+    "types": { "session": 1, "status": 1, "tool_call": 1 }
+  }
+}
+```
+
+No `input`, `output`, `text`, or original event object is exposed through
+`onEvent`.
 
 ## MCP tool projections are not RunResult
 

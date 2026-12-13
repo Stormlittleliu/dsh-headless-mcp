@@ -1,9 +1,10 @@
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { resolveDshBackend, runtimeStatus } from "./runtime.mjs";
 import { authStatus, missingModelCredentialError, resolveModelCredential } from "./auth.mjs";
+import { createProcessLifecycle } from "./run-lifecycle.mjs";
 import { resolveWindowsShell } from "./windows-shell.mjs";
 
 export const VERSION = "0.2.3";
@@ -56,24 +57,15 @@ function makeRunDir(runsDir) {
   return dir;
 }
 
-function killTree(child) {
-  if (!child || child.killed || child.exitCode !== null) return;
-  if (process.platform === "win32") {
-    spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore" });
-  } else {
-    try {
-      process.kill(-child.pid, "SIGKILL");
-    } catch {
-      child.kill("SIGKILL");
-    }
+function emitProgress(callback, payload) {
+  if (typeof callback !== "function") return;
+  try {
+    const pending = callback(payload);
+    if (pending && typeof pending.then === "function") pending.catch(() => {});
+  } catch {
+    // Progress callbacks are advisory. A callback failure must never change
+    // the executor result or leak the raw transcript.
   }
-}
-
-function spawnExit(child) {
-  return new Promise((resolve) => {
-    child.on("close", (code) => resolve(code));
-    child.on("error", () => resolve(-1));
-  });
 }
 
 /** Spawn `dsh --profile headless` and collect its NDJSON event stream. */
@@ -88,6 +80,10 @@ export async function runHeadless(options) {
     dshCli,
     env = {},
     label = "execute",
+    signal,
+    onEvent,
+    drainGraceMs,
+    killGraceMs,
   } = options;
 
   if (!task || !task.trim()) throw new Error("A non-empty task is required.");
@@ -148,78 +144,131 @@ export async function runHeadless(options) {
       stdio: ["pipe", "pipe", "pipe"],
     });
   } else {
-    child = spawn(backend.command, args, { cwd, env: childEnv, stdio: ["pipe", "pipe", "pipe"] });
+    child = spawn(backend.command, args, {
+      cwd,
+      env: childEnv,
+      detached: true,
+      stdio: ["pipe", "pipe", "pipe"],
+    });
   }
 
-  const started = Date.now();
   let stdout = "";
   let stderr = "";
   let buffer = "";
-  const events = [];
+  let lifecycle = null;
   let final = null;
   let resolvedSessionId = sessionId || null;
   const tools = {};
   const usage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, totalTokens: 0 };
+  const counts = { events: 0, tools: 0, toolCalls: 0, types: {} };
 
-  child.stdout.setEncoding("utf8");
-  child.stderr.setEncoding("utf8");
-  child.stdout.on("data", (chunk) => {
+  const parseEventLine = (line) => {
+    const trimmed = String(line).trim();
+    if (!trimmed) return;
+    let event;
+    try {
+      event = JSON.parse(trimmed);
+    } catch {
+      // non-JSON stdout is preserved in the raw log
+      return;
+    }
+    if (!event || typeof event !== "object" || Array.isArray(event)) return;
+    const type = typeof event.type === "string" && event.type ? event.type : "unknown";
+    lifecycle?.observeEvent(type);
+    counts.events += 1;
+    counts.types[type] = (counts.types[type] || 0) + 1;
+
+    if (event.type === "session" && event.sessionId) resolvedSessionId = event.sessionId;
+    if (event.type === "final") {
+      final = event;
+      if (event.sessionId) resolvedSessionId = event.sessionId;
+      lifecycle?.observeFinal(event);
+    }
+    if (event.type === "tool_call" && event.tool) {
+      tools[event.tool] = (tools[event.tool] || 0) + 1;
+      counts.tools += 1;
+      counts.toolCalls += 1;
+    }
+    if (event.type === "status" && event.usage) {
+      usage.inputTokens += Number(event.usage.inputTokens || 0);
+      usage.outputTokens += Number(event.usage.outputTokens || 0);
+      usage.cacheReadTokens += Number(event.usage.cacheReadTokens || 0);
+      usage.cacheWriteTokens += Number(event.usage.cacheWriteTokens || 0);
+      usage.totalTokens += Number(event.usage.totalTokens || 0);
+    }
+
+    const payload = {
+      type,
+      elapsedMs: lifecycle?.elapsedMs() ?? 0,
+      counts: { ...counts, types: { ...counts.types } },
+    };
+    if (resolvedSessionId) payload.sessionId = resolvedSessionId;
+    emitProgress(onEvent, payload);
+  };
+
+  const handleChunk = (chunk) => {
     stdout += chunk;
     buffer += chunk;
     let index;
     while ((index = buffer.indexOf("\n")) >= 0) {
-      const line = buffer.slice(0, index).trim();
+      const line = buffer.slice(0, index);
       buffer = buffer.slice(index + 1);
-      if (!line) continue;
-      try {
-        const event = JSON.parse(line);
-        events.push(event);
-        if (event.type === "session" && event.sessionId) resolvedSessionId = event.sessionId;
-        if (event.type === "final") final = event;
-        if (event.type === "tool_call" && event.tool) {
-          tools[event.tool] = (tools[event.tool] || 0) + 1;
-        }
-        if (event.type === "status" && event.usage) {
-          usage.inputTokens += Number(event.usage.inputTokens || 0);
-          usage.outputTokens += Number(event.usage.outputTokens || 0);
-          usage.cacheReadTokens += Number(event.usage.cacheReadTokens || 0);
-          usage.cacheWriteTokens += Number(event.usage.cacheWriteTokens || 0);
-          usage.totalTokens += Number(event.usage.totalTokens || 0);
-        }
-      } catch {
-        // non-JSON stdout is preserved in the raw log
-      }
+      parseEventLine(line);
     }
+  };
+
+  const minimumTimeout = process.env.DSH_HEADLESS_TEST === "1" ? 0.05 : 30;
+  const timeout = Math.max(minimumTimeout, Number(timeoutSec) || 0) * 1000;
+  lifecycle = createProcessLifecycle(child, {
+    timeoutMs: timeout,
+    signal,
+    stdinData: task,
+    drainGraceMs,
+    killGraceMs,
+    onStdout: handleChunk,
+    onStderr: (chunk) => {
+      stderr += chunk;
+    },
   });
-  child.stderr.on("data", (chunk) => {
-    stderr += chunk;
-  });
 
-  let timedOut = false;
-  const minimumTimeout = process.env.DSH_HEADLESS_TEST === "1" ? 1 : 30;
-  const timer = setTimeout(() => {
-    timedOut = true;
-    killTree(child);
-  }, Math.max(minimumTimeout, timeoutSec) * 1000);
+  await lifecycle.done;
+  // A final line without a trailing newline is still valid NDJSON tail data.
+  if (buffer.trim()) parseEventLine(buffer);
+  buffer = "";
+  const summary = lifecycle.snapshot();
 
-  child.stdin.write(task);
-  child.stdin.end();
-
-  const exitCode = await spawnExit(child);
-  clearTimeout(timer);
-
-  const wallSeconds = Math.round((Date.now() - started) / 100) / 10;
   writeFileSync(path.join(runDir, "stdout.jsonl"), stdout, "utf8");
   writeFileSync(path.join(runDir, "stderr.log"), stderr, "utf8");
 
+  const exitCode = summary.exitCode ?? (summary.error ? -1 : null);
+  const timedOut = summary.timedOut === true;
+  const aborted = summary.aborted === true;
+  const finalReason = summary.finalReason ?? final?.reason?.kind ?? null;
+  const reportReceived = summary.reportReceived === true || final !== null;
   const text = final?.text ?? "";
-  const reason = final?.reason?.kind ?? (timedOut ? "timeout" : null);
-  const ok = exitCode === 0 && !timedOut && Boolean(final) && reason !== "error" && reason !== "aborted";
+  const reason = timedOut ? "timeout" : aborted ? "aborted" : finalReason;
+  const ok =
+    exitCode === 0 &&
+    !timedOut &&
+    !aborted &&
+    reportReceived &&
+    reason !== "error" &&
+    reason !== "aborted" &&
+    !summary.error;
+  const wallSeconds = Math.round(summary.elapsedMs / 100) / 10;
   const result = {
     ok,
     exitCode,
     timedOut,
     reason,
+    finalReason,
+    reportReceived,
+    aborted,
+    timings: summary.timings,
+    deadlinePhase: summary.deadlinePhase,
+    drainTimedOut: summary.drainTimedOut === true,
+    cleanupConfirmed: summary.cleanupConfirmed === true,
+    stdinError: summary.stdinError,
     sessionId: resolvedSessionId,
     text,
     usage,
@@ -294,9 +343,26 @@ export async function runPlan(options) {
     sessionId,
     label: `run-plan:${mode}`,
   });
-  const verifyResult = verify ? await runShell(verify, cwd, Math.min(timeoutSec, 900)) : null;
-  const ok = result.ok && (!verifyResult || verifyResult.exitCode === 0);
-  const combined = { ...result, ok, plan: { goal: plan.goal, steps: plan.steps.length }, verify: verifyResult };
+  // Verification is only meaningful after a successful headless run. This is
+  // the documented behavior; the verify object keeps its legacy shape.
+  const verifyResult = verify && result.ok ? await runShell(verify, cwd, Math.min(timeoutSec, 900)) : null;
+  const legacyVerify = verifyResult
+    ? {
+        command: verifyResult.command,
+        exitCode: verifyResult.exitCode,
+        ok: verifyResult.ok,
+        timedOut: verifyResult.timedOut,
+        wallSeconds: verifyResult.wallSeconds,
+        output: verifyResult.output,
+      }
+    : null;
+  const ok = result.ok && (!legacyVerify || legacyVerify.ok);
+  const combined = {
+    ...result,
+    ok,
+    plan: { goal: plan.goal, steps: plan.steps.length },
+    verify: legacyVerify,
+  };
   writeFileSync(result.logs.result, JSON.stringify(combined, null, 2), "utf8");
   return combined;
 }
@@ -318,8 +384,8 @@ export async function scout(options) {
   return { ...result, contextPath, context: result.text };
 }
 
-export async function runShell(command, cwd, timeoutSec = 900) {
-  const started = Date.now();
+export async function runShell(command, cwd, timeoutSec = 900, options = {}) {
+  const { signal, drainGraceMs, killGraceMs } = options;
   const isWin = process.platform === "win32";
   const child = isWin
     ? spawn(resolveWindowsShell(), ["/d", "/s", "/c", command], {
@@ -327,27 +393,43 @@ export async function runShell(command, cwd, timeoutSec = 900) {
         windowsHide: true,
         stdio: ["ignore", "pipe", "pipe"],
       })
-    : spawn("/bin/sh", ["-c", command], { cwd, stdio: ["ignore", "pipe", "pipe"] });
-  child.stdout.setEncoding("utf8");
-  child.stderr.setEncoding("utf8");
+    : spawn("/bin/sh", ["-c", command], {
+        cwd,
+        detached: true,
+        stdio: ["ignore", "pipe", "pipe"],
+      });
   let stdout = "";
   let stderr = "";
-  child.stdout.on("data", (c) => (stdout += c));
-  child.stderr.on("data", (c) => (stderr += c));
-  let timedOut = false;
-  const timer = setTimeout(() => {
-    timedOut = true;
-    killTree(child);
-  }, Math.max(10, timeoutSec) * 1000);
-  const exitCode = await spawnExit(child);
-  clearTimeout(timer);
+  const minimumTimeout = process.env.DSH_HEADLESS_TEST === "1" ? 0.05 : 10;
+  const lifecycle = createProcessLifecycle(child, {
+    timeoutMs: Math.max(minimumTimeout, Number(timeoutSec) || 0) * 1000,
+    signal,
+    drainGraceMs,
+    killGraceMs,
+    onStdout: (chunk) => {
+      stdout += chunk;
+    },
+    onStderr: (chunk) => {
+      stderr += chunk;
+    },
+  });
+  const summary = await lifecycle.done;
+  const exitCode = summary.exitCode ?? (summary.error ? -1 : null);
+  const timedOut = summary.timedOut === true;
+  const aborted = summary.aborted === true;
   const output = (stdout + (stderr ? `\n${stderr}` : "")).trim();
   return {
     command,
     exitCode,
-    ok: exitCode === 0 && !timedOut,
+    ok: exitCode === 0 && !timedOut && !aborted,
     timedOut,
-    wallSeconds: Math.round((Date.now() - started) / 100) / 10,
+    reason: timedOut ? "timeout" : aborted ? "aborted" : null,
+    aborted,
+    timings: summary.timings,
+    deadlinePhase: summary.deadlinePhase,
+    drainTimedOut: summary.drainTimedOut === true,
+    cleanupConfirmed: summary.cleanupConfirmed === true,
+    wallSeconds: Math.round(summary.elapsedMs / 100) / 10,
     output: output.length > 20000 ? `${output.slice(0, 12000)}\n...[truncated]...\n${output.slice(-4000)}` : output,
   };
 }
@@ -409,4 +491,12 @@ export function doctor(options = {}) {
   return report;
 }
 
-export { spawnExit, killTree };
+export {
+  createLifecycle,
+  createLifecycleState,
+  createProcessLifecycle,
+  killProcessTree,
+  killTree,
+  monitorProcess,
+  spawnExit,
+} from "./run-lifecycle.mjs";
