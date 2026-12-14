@@ -123,7 +123,7 @@ npm run integrations:check
 
 ## 执行指南（owner 配置）
 
-`dsh-headless-mcp@0.2.6` 已包含可信 owner 面：`dsh_workspace`、`dsh_task`、
+`dsh-headless-mcp@0.2.7` 已包含可信 owner 面：`dsh_workspace`、`dsh_task`、
 `dsh_job`、`dsh_program`，并支持用
 `node bin/dsh-workspace.mjs --config <绝对路径> put <绝对项目JSON>` 热注册项目。
 它通过六字段 `DSH_EXECUTION_CONFIG` 选择性启用。未配置时 `bin/mcp.mjs` 仍是通用

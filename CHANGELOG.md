@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.7 - 2026-12-14
+
+- `dsh_execute` scheduling: same-cwd read-only calls share; disjoint `write_files`
+  writes run in parallel; conflicting writes queue; `verify_lock` reserves the
+  cwd. Scoped proposals validate under shared leases with process boundary and
+  cleanup behavior unchanged.
+
 ## 0.2.6 - 2026-12-14
 
 - Published the owner-configured execution surface: compact `dsh_workspace`,

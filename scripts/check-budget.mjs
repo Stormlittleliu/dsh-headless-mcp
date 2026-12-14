@@ -46,7 +46,7 @@ const BUDGETS = {
   maxSingleFileBytes: 100 * 1024,
 };
 
-// Exact 0.2.6 opt-in workspace/project plus scheduler/publisher/integration
+// Exact 0.2.7 opt-in workspace/project plus scheduler/publisher/integration
 // add-on. These are the only paths excluded from the binding bridge cap; every
 // one must be present in the packed file set.
 const ADDON_FILES = [

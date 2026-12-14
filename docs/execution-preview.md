@@ -1,6 +1,6 @@
 # Execution owner guide
 
-**Released in `dsh-headless-mcp@0.2.6`.** One owner, one config/state tree.
+**Released in `dsh-headless-mcp@0.2.7`.** One owner, one config/state tree.
 
 ## Base config
 
@@ -44,9 +44,9 @@ Unconfigured `bin/mcp.mjs`: `dsh_execute` takes `task` or `plan`; `scout:true` (
 
 `DSH_LEGACY_TOOLS=1` restores hidden `dsh_scout`/`dsh_run_plan` and seven pre-compact names (compatibility; prefer compact).
 
-## `dsh_execute` scheduling (unreleased, after 0.2.6)
+## `dsh_execute` scheduling (0.2.7)
 
-Not in 0.2.6. Unreleased source adds opt-in scheduling; no version change. Calls overlap only when claims do not. Send concurrently:
+0.2.7 adds opt-in scheduling. Read-only calls on the same `cwd` share reads and overlap; write calls overlap only when their `write_files` are disjoint. Send concurrently:
 
 ```json
 {"task":"edit A","cwd":"C:\\work\\app","write_files":["src/a.js"]}
@@ -54,6 +54,6 @@ Not in 0.2.6. Unreleased source adds opt-in scheduling; no version change. Calls
 {"task":"edit C","cwd":"C:\\work\\app","write_files":["docs/c.md"],"lock_wait_ms":0}
 ```
 
-Same `cwd`, distinct explicit `write_files` (1–16 UTF-8 relative), default `workspace-write`; no broad `permission`, `session_id`, PTC, or `scout`. With `write_files`, DSH generates a read-only proposed edit, validated and applied only after a clean run (create/overwrite only, no delete; avoid `.git`). `lock_dir` is a relative directory widening the claim (must contain the files). `lock_wait_ms` defaults to 30000; `0` fails fast. `verify_lock:true` is a separate exclusive cwd claim; no acceptance run.
+Same `cwd`, distinct explicit `write_files` (1–16 UTF-8 relative): requires `task`, no `plan` or `verify_lock`; default `workspace-write`; no broad `permission`, `session_id`, PTC, or `scout`. With `write_files`, DSH generates a read-only proposed edit, validated and applied only after a clean run (create/overwrite only, no delete; avoid `.git`). `lock_dir` is a relative directory widening the claim (must contain the files). `lock_wait_ms` defaults to 30000; `0` fails fast. `verify_lock:true` is a separate exclusive cwd claim; no acceptance run.
 
 Both modes lock, coordinating per process; acceptance is separate, so external races and the configured server stay separate. `danger-full-access` or `plan.steps.files` alone cannot narrow a claim. Contention returns `WORKSPACE_BUSY`/`WORKSPACE_WAIT_TIMEOUT` with `conflict{holderId, holderRunId, resource, reason, retryAfterMs}`; `conflict.holderRunId` is set when known (else null), `retryAfterMs` 1000 ms (null for quarantine).

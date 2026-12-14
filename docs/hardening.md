@@ -121,7 +121,7 @@ comes from the same scorecard ("Bridge deps: direct runtime dependencies
 they catch an unnamed runtime artifact even when its extension is not in the
 blob list.
 
-The 384 KiB add-on budget is an additive accounting allowance for the 0.2.6
+The 384 KiB add-on budget is an additive accounting allowance for the 0.2.7
 `dsh-workspace` workspace/project tooling plus the 0.2.4 execution preview,
 extended for the scheduler/publisher/integration modules
 (`src/resource-locks.mjs`, `src/scoped-edit.mjs`). It is the previous 352 KiB

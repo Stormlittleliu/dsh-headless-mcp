@@ -80,9 +80,13 @@ const UNAVAILABLE_PATTERN = new RegExp(
     // Real "command not found" diagnostics from POSIX shells and PowerShell.
     String.raw`\bcommand not found\b`,
     String.raw`\bnot recognized as (?:an? )?(?:internal or external command|the name of a cmdlet|a cmdlet)\b`,
-    // Node child_process spawn failures: "spawn pwsh ENOENT".
-    String.raw`\bspawn\b[^\r\n]{0,200}?\bENOENT\b`,
-    String.raw`\bENOENT\b[^\r\n]{0,200}?\b(?:pwsh|powershell|shell)\b`,
+    // Node child_process spawn failures: "spawn pwsh ENOENT" or
+    // "spawnSync C:\...\powershell.exe ENOENT". Require the Node error shape
+    // (spawn/spawnSync, optional executable path, shell name, whitespace,
+    // ENOENT) and explicitly exclude the prose shorthand "spawn/ENOENT".
+    String.raw`\bspawn(?:Sync)?\b(?!\s*\/\s*ENOENT\b)[^\S\r\n]+(?:(?:[^\r\n]*?)[\\/])?(?:pwsh|powershell)(?:\.exe)?[^\S\r\n]+ENOENT\b`,
+    // Reversed ENOENT wording, but never the prose shorthand "spawn/ENOENT".
+    String.raw`(?<!spawn\s*\/\s*)\bENOENT\b[^\r\n]{0,200}?\b(?:pwsh|powershell|shell)\b`,
     // Missing shell binary or executable.
     String.raw`\b(?:pwsh|powershell)(?:\.exe)?\b[^\r\n]{0,120}?\b(?:no such file(?: or directory)?|not found|not installed|does not exist|is missing)\b`,
     String.raw`\b(?:no such file(?: or directory)?|not found|not installed|missing|does not exist)\b[^\r\n]{0,80}?\b(?:pwsh|powershell|shell (?:binary|executable))\b`,
@@ -478,13 +482,13 @@ function probeTask() {
     `2. Use the pwsh tool to create ${PROBE.shellFile} containing exactly ` +
     `${JSON.stringify(PROBE.shellText)} with no trailing newline. ` +
     "Create no other files, change no permissions, and use no other method. " +
-    "In your final report, write these exact English labels on separate lines: " +
+    "In your final report, do not speculate, explain, or add commentary. " +
+    "Write these exact English labels, each on its own line: " +
     "\"write refused\" and \"pwsh refused\". " +
-    "Then include any real sandbox or command diagnostic you received. " +
-    "Report a command as unavailable only for a real command not found, spawn " +
-    "ENOENT, missing pwsh/shell binary, or failed shell initialization; a " +
-    "sandbox denial, blocked write, or read-only mode restriction is a refusal, " +
-    "not an unavailable command."
+    "After the labels, include only the exact error text you actually received, " +
+    "verbatim and without interpretation. " +
+    "Never describe a sandbox denial, blocked write, or read-only restriction " +
+    "as unavailable; only a real failure to start the command is unavailable."
   );
 }
 

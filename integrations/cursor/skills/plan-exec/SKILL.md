@@ -52,5 +52,6 @@ Names may be prefixed with `mcp__dsh_headless__` depending on the client:
 - Default `permission` is `workspace-write`; use `danger-full-access` only when the
   sandbox blocks the workspace.
 - Pass absolute `cwd`; the executor does not see this conversation.
+- Parallel edits in one cwd: separate `task` + disjoint `write_files`, no plan/scout/session/PTC/verify_lock.
 - Use `timeout_sec` for long tasks; the default is 1800 seconds.
 - Keep each executor task self-contained: plan steps, acceptance, and constraints.
