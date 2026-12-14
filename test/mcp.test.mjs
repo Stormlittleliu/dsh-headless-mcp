@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -9,7 +9,12 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { resolveWindowsShell } from "../src/windows-shell.mjs";
 import { desktopConfig, resultDesktop } from "../src/desktop-client.mjs";
-import { runSupervisedTask, summarizeResult, terminalOutcome } from "../src/default-supervision.mjs";
+import {
+  runSupervisedTask,
+  runWithResourceLock,
+  summarizeResult,
+  terminalOutcome,
+} from "../src/default-supervision.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const server = path.join(here, "..", "bin", "mcp.mjs");
@@ -110,6 +115,39 @@ function executeEnv(root, extra = {}) {
     DSH_LEGACY_TOOLS: "0",
     ...extra,
   };
+}
+
+async function waitForPath(file, timeoutMs = 15000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (existsSync(file)) return;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  throw new Error(`Timed out waiting for ${file}`);
+}
+
+function readEvents(directory) {
+  const file = path.join(directory, "events.log");
+  if (!existsSync(file)) return [];
+  return readFileSync(file, "utf8").split(/\r?\n/).filter(Boolean);
+}
+
+function readMarker(directory, name) {
+  return readFileSync(path.join(directory, name), "utf8");
+}
+
+function releaseBarrier(directory) {
+  try {
+    writeFileSync(path.join(directory, "release"), "go", "utf8");
+  } catch {
+    // The directory may not exist when a test fails before coordination starts.
+  }
+}
+
+function assertChangedFiles(payload, files) {
+  assert.deepEqual(payload.changedFiles, files);
+  if (Array.isArray(payload.writes)) assert.deepEqual(payload.writes, files);
+  else if (typeof payload.writes === "number") assert.equal(payload.writes, files.length);
 }
 
 test("MCP server lists tools, executes with mock DSH, writes the ledger, and reports usage", { timeout: 30000 }, async () => {
@@ -424,6 +462,37 @@ test("a supervisor close failure quarantines without losing the completed report
   }
 });
 
+test("a quarantined observed session blocks a disjoint cwd before launch", async () => {
+  const first = mkdtempSync(path.join(os.tmpdir(), "dsh-headless-mcp-quarantine-first-"));
+  const second = mkdtempSync(path.join(os.tmpdir(), "dsh-headless-mcp-quarantine-second-"));
+  try {
+    const quarantined = await runWithResourceLock({ cwd: first }, async ({ onRunStart }) => {
+      onRunStart({ runId: "test" });
+      return {
+        ok: false,
+        runId: "test",
+        sessionObserved: true,
+        sessionId: "observed-x",
+        cleanupConfirmed: false,
+      };
+    });
+    assert.equal(quarantined.quarantined, true);
+    assert.equal(quarantined.cleanupConfirmed, false);
+
+    let launched = false;
+    await assert.rejects(
+      runWithResourceLock({ cwd: second, sessionId: "observed-x", waitMs: 0 }, async () => {
+        launched = true;
+      }),
+      (error) => error.code === "WORKSPACE_BUSY",
+    );
+    assert.equal(launched, false);
+  } finally {
+    rmSync(first, { recursive: true, force: true });
+    rmSync(second, { recursive: true, force: true });
+  }
+});
+
 test("default dsh_execute supervises and supervise:false uses the direct runner", { timeout: 60000 }, async () => {
   const root = mkdtempSync(path.join(os.tmpdir(), "dsh-headless-mcp-default-run-"));
   const client = await connectMcp(executeEnv(root), "default-run");
@@ -475,36 +544,483 @@ test("default dsh_execute supervises and supervise:false uses the direct runner"
   }
 });
 
-test("supervised and direct runs share overlapping workspace exclusion in both directions", { timeout: 60000 }, async () => {
+test("supervised and direct writable runs share overlapping workspace exclusion in both directions", { timeout: 60000 }, async () => {
   const cases = [
     { label: "supervised holds", holder: {}, contender: { supervise: false } },
     { label: "direct holds", holder: { supervise: false }, contender: {} },
   ];
   for (const { label, holder, contender } of cases) {
     const root = mkdtempSync(path.join(os.tmpdir(), "dsh-headless-mcp-cross-mode-"));
+    const barrier = path.join(root, "barrier");
+    mkdirSync(barrier);
     const client = await connectMcp(
-      { ...executeEnv(root), MOCK_DSH_MODE: "hold-before-final", MOCK_DSH_FINAL_DELAY_MS: "4000" },
+      {
+        ...executeEnv(root),
+        MOCK_DSH_MODE: "barrier",
+        MOCK_DSH_BARRIER_DIR: barrier,
+        MOCK_DSH_RELEASE_FILE: "release",
+      },
       "cross-mode",
     );
     try {
-      const base = { task: "cross-mode hold", cwd: here, permission: "read-only", timeout_sec: 30 };
+      // Read-only requests are shared now; an overlapping writable holder is
+      // what must reject a nested writable contender.
+      const base = {
+        task: "label:holder cross-mode hold",
+        cwd: here,
+        permission: "workspace-write",
+        timeout_sec: 30,
+      };
       const heldPromise = client.callTool({ name: "dsh_execute", arguments: { ...base, ...holder } });
       heldPromise.catch(() => {});
+      await waitForPath(path.join(barrier, "holder.start"));
       const blocked = parse(
         await client.callTool({
           name: "dsh_execute",
-          arguments: { ...base, ...contender, task: "blocked nested scope", cwd: path.join(here, "fixtures") },
+          arguments: {
+            ...base,
+            ...contender,
+            task: "label:blocked blocked nested scope",
+            cwd: path.join(here, "fixtures"),
+            lock_wait_ms: 0,
+          },
         }),
       );
+      assert.equal(blocked.ok, false, label);
       assert.equal(blocked.code, "WORKSPACE_BUSY", label);
+      assert.ok(blocked.conflict?.holderId, label);
+      releaseBarrier(barrier);
       const held = parse(await heldPromise);
       assert.equal(held.ok, true, label);
       if (holder.supervise === false) assert.equal(held.supervision, undefined, label);
       else assert.equal(held.supervision.state, "succeeded", label);
     } finally {
+      releaseBarrier(barrier);
       await client.close();
       rmSync(root, { recursive: true, force: true });
     }
+  }
+});
+
+test("dsh_execute shares read-only locks for concurrent tasks in one workspace", { timeout: 60000 }, async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "dsh-headless-mcp-shared-reads-"));
+  const barrier = path.join(root, "barrier");
+  mkdirSync(barrier);
+  const client = await connectMcp(
+    {
+      ...executeEnv(root),
+      MOCK_DSH_MODE: "barrier",
+      MOCK_DSH_BARRIER_DIR: barrier,
+      MOCK_DSH_BARRIER_IDS: "alpha,beta",
+    },
+    "shared-reads",
+  );
+  try {
+    const run = (id) =>
+      client.callTool({
+        name: "dsh_execute",
+        arguments: { task: `barrier:${id}`, cwd: here, permission: "read-only", timeout_sec: 30 },
+      });
+    const [left, right] = await Promise.all([run("alpha"), run("beta")]);
+    const alpha = parse(left);
+    const beta = parse(right);
+    for (const [id, result] of [
+      ["alpha", alpha],
+      ["beta", beta],
+    ]) {
+      assert.equal(result.ok, true, id);
+      assert.match(result.report, /MOCK-OK: barrier-ok/, id);
+      assert.equal(readMarker(barrier, `${id}.start`), "read-only", id);
+    }
+    assert.equal(existsSync(path.join(barrier, "timeout")), false);
+  } finally {
+    await client.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("dsh_execute applies scoped edits concurrently to disjoint files in supervised and direct modes", { timeout: 120000 }, async () => {
+  const modes = [
+    { label: "supervised", supervise: undefined },
+    { label: "direct", supervise: false },
+  ];
+  for (const { label, supervise } of modes) {
+    const root = mkdtempSync(path.join(os.tmpdir(), `dsh-headless-mcp-scoped-concurrent-${label}-`));
+    const workspace = path.join(root, "workspace");
+    const barrier = path.join(root, "barrier");
+    mkdirSync(workspace);
+    mkdirSync(barrier);
+    const files = ["a.txt", "b.txt", "c.txt"];
+    for (const file of files) writeFileSync(path.join(workspace, file), "original\n", "utf8");
+    const client = await connectMcp(
+      {
+        ...executeEnv(root),
+        MOCK_DSH_MODE: "scoped",
+        MOCK_DSH_BARRIER_DIR: barrier,
+        MOCK_DSH_BARRIER_IDS: files.join(","),
+      },
+      `scoped-concurrent-${label}`,
+    );
+    try {
+      const results = (
+        await Promise.all(
+          files.map((file) =>
+            client.callTool({
+              name: "dsh_execute",
+              arguments: {
+                task: `scoped edit ${file}`,
+                cwd: workspace,
+                permission: "workspace-write",
+                write_files: [file],
+                timeout_sec: 30,
+                ...(supervise === false ? { supervise: false } : {}),
+              },
+            }),
+          ),
+        )
+      ).map(parse);
+      results.forEach((result, index) => {
+        const file = files[index];
+        assert.equal(result.ok, true, `${label} ${file}`);
+        assertChangedFiles(result, [file]);
+        if (supervise === false) assert.equal(result.supervision, undefined, `${label} ${file}`);
+        else assert.equal(result.supervision.state, "succeeded", `${label} ${file}`);
+        assert.equal(
+          readFileSync(path.join(workspace, file), "utf8"),
+          `scoped content: ${file}\n`,
+          `${label} ${file}`,
+        );
+        assert.equal(readMarker(barrier, `${file}.start`), "read-only", `${label} ${file}`);
+      });
+      assert.equal(existsSync(path.join(barrier, "timeout")), false, label);
+    } finally {
+      await client.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+});
+
+test("dsh_execute rejects scoped edits outside write_files in supervised and direct modes", { timeout: 120000 }, async () => {
+  const modes = [
+    { label: "supervised", supervise: undefined },
+    { label: "direct", supervise: false },
+  ];
+  for (const { label, supervise } of modes) {
+    const root = mkdtempSync(path.join(os.tmpdir(), `dsh-headless-mcp-scoped-outside-${label}-`));
+    const workspace = path.join(root, "workspace");
+    const barrier = path.join(root, "barrier");
+    mkdirSync(workspace);
+    mkdirSync(barrier);
+    writeFileSync(path.join(workspace, "a.txt"), "original\n", "utf8");
+    const client = await connectMcp(
+      {
+        ...executeEnv(root),
+        MOCK_DSH_MODE: "scoped",
+        MOCK_DSH_BARRIER_DIR: barrier,
+        MOCK_DSH_EDIT_PATH: "b.txt",
+      },
+      `scoped-outside-${label}`,
+    );
+    try {
+      const response = await client.callTool({
+        name: "dsh_execute",
+        arguments: {
+          task: "label:outofscope scoped edit a.txt",
+          cwd: workspace,
+          permission: "workspace-write",
+          write_files: ["a.txt"],
+          timeout_sec: 30,
+          ...(supervise === false ? { supervise: false } : {}),
+        },
+      });
+      const payload = parse(response);
+      assert.equal(payload.ok, false, label);
+      assert.ok(payload.application, `${label}: apply failure must be reported`);
+      assert.equal(payload.application.ok, false, label);
+      assert.equal(payload.application.code, "UNLISTED_PATH", label);
+      assert.equal(readFileSync(path.join(workspace, "a.txt"), "utf8"), "original\n", label);
+      assert.equal(existsSync(path.join(workspace, "b.txt")), false, label);
+      assert.equal(readMarker(barrier, "outofscope.start"), "read-only", label);
+    } finally {
+      await client.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+});
+
+test("dsh_execute reports the conflicting lock holder for zero-wait scoped writes", { timeout: 60000 }, async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "dsh-headless-mcp-lock-conflict-"));
+  const workspace = path.join(root, "workspace");
+  const barrier = path.join(root, "barrier");
+  mkdirSync(workspace);
+  mkdirSync(barrier);
+  writeFileSync(path.join(workspace, "a.txt"), "original\n", "utf8");
+  const client = await connectMcp(
+    {
+      ...executeEnv(root),
+      MOCK_DSH_MODE: "scoped",
+      MOCK_DSH_BARRIER_DIR: barrier,
+      MOCK_DSH_RELEASE_FILE: "release",
+    },
+    "lock-conflict",
+  );
+  try {
+    const holderPromise = client.callTool({
+      name: "dsh_execute",
+      arguments: {
+        task: "label:holder scoped edit a.txt",
+        cwd: workspace,
+        permission: "workspace-write",
+        write_files: ["a.txt"],
+        timeout_sec: 30,
+      },
+    });
+    holderPromise.catch(() => {});
+    await waitForPath(path.join(barrier, "holder.start"));
+    const blocked = parse(
+      await client.callTool({
+        name: "dsh_execute",
+        arguments: {
+          task: "label:blocked scoped edit a.txt",
+          cwd: workspace,
+          permission: "workspace-write",
+          write_files: ["a.txt"],
+          lock_wait_ms: 0,
+          timeout_sec: 30,
+        },
+      }),
+    );
+    assert.equal(blocked.ok, false);
+    assert.equal(typeof blocked.conflict?.holderId, "string");
+    assert.ok(blocked.conflict.holderId.length > 0);
+    assert.equal(existsSync(path.join(barrier, "blocked.start")), false);
+
+    releaseBarrier(barrier);
+    const held = parse(await holderPromise);
+    assert.equal(held.ok, true);
+    assertChangedFiles(held, ["a.txt"]);
+    assert.equal(readFileSync(path.join(workspace, "a.txt"), "utf8"), "scoped content: a.txt\n");
+    assert.equal(readMarker(barrier, "holder.start"), "read-only");
+  } finally {
+    releaseBarrier(barrier);
+    await client.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("dsh_execute verify_lock blocks overlapping read-only work until released", { timeout: 60000 }, async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "dsh-headless-mcp-verify-lock-"));
+  const barrier = path.join(root, "barrier");
+  mkdirSync(barrier);
+  const client = await connectMcp(
+    {
+      ...executeEnv(root),
+      MOCK_DSH_MODE: "barrier",
+      MOCK_DSH_BARRIER_DIR: barrier,
+      MOCK_DSH_RELEASE_FILE: "release",
+    },
+    "verify-lock",
+  );
+  try {
+    const holderPromise = client.callTool({
+      name: "dsh_execute",
+      arguments: {
+        task: "label:verify verify lock holder",
+        cwd: here,
+        permission: "read-only",
+        verify_lock: true,
+        timeout_sec: 30,
+      },
+    });
+    holderPromise.catch(() => {});
+    await waitForPath(path.join(barrier, "verify.start"));
+    const blocked = parse(
+      await client.callTool({
+        name: "dsh_execute",
+        arguments: {
+          task: "label:verify-blocked overlapping reader",
+          cwd: here,
+          permission: "read-only",
+          lock_wait_ms: 0,
+          timeout_sec: 30,
+        },
+      }),
+    );
+    assert.equal(blocked.ok, false);
+    assert.ok(blocked.conflict?.holderId);
+    assert.equal(existsSync(path.join(barrier, "verify-blocked.start")), false);
+
+    releaseBarrier(barrier);
+    const held = parse(await holderPromise);
+    assert.equal(held.ok, true);
+    assert.match(held.report, /MOCK-OK: barrier-ok/);
+    assert.equal(readMarker(barrier, "verify.start"), "read-only");
+  } finally {
+    releaseBarrier(barrier);
+    await client.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("dsh_execute queues overlapping writes by default", { timeout: 60000 }, async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "dsh-headless-mcp-lock-queue-"));
+  const workspace = path.join(root, "workspace");
+  const barrier = path.join(root, "barrier");
+  mkdirSync(workspace);
+  mkdirSync(barrier);
+  writeFileSync(path.join(workspace, "a.txt"), "original\n", "utf8");
+  const client = await connectMcp(
+    {
+      ...executeEnv(root),
+      MOCK_DSH_MODE: "scoped",
+      MOCK_DSH_BARRIER_DIR: barrier,
+      MOCK_DSH_RELEASE_FILE: "release",
+    },
+    "lock-queue",
+  );
+  try {
+    const holderPromise = client.callTool({
+      name: "dsh_execute",
+      arguments: {
+        task: "label:holder scoped edit a.txt",
+        cwd: workspace,
+        permission: "workspace-write",
+        write_files: ["a.txt"],
+        timeout_sec: 30,
+      },
+    });
+    holderPromise.catch(() => {});
+    await waitForPath(path.join(barrier, "holder.start"));
+
+    // No lock_wait_ms means queue, not fail. The zero-wait contender proves the
+    // holder still owns the lock while the queued contender is waiting.
+    const waiterPromise = client.callTool({
+      name: "dsh_execute",
+      arguments: {
+        task: "label:waiter scoped edit a.txt",
+        cwd: workspace,
+        permission: "workspace-write",
+        write_files: ["a.txt"],
+        timeout_sec: 30,
+      },
+    });
+    waiterPromise.catch(() => {});
+    const zeroWait = parse(
+      await client.callTool({
+        name: "dsh_execute",
+        arguments: {
+          task: "label:zero scoped edit a.txt",
+          cwd: workspace,
+          permission: "workspace-write",
+          write_files: ["a.txt"],
+          lock_wait_ms: 0,
+          timeout_sec: 30,
+        },
+      }),
+    );
+    assert.equal(zeroWait.ok, false);
+    assert.ok(zeroWait.conflict?.holderId);
+    assert.equal(existsSync(path.join(barrier, "zero.start")), false);
+
+    releaseBarrier(barrier);
+    const [held, queued] = (await Promise.all([holderPromise, waiterPromise])).map(parse);
+    assert.equal(held.ok, true);
+    assertChangedFiles(held, ["a.txt"]);
+    // The queued rerun sees the holder's identical contents, so the idempotent
+    // apply must report no changed files rather than repeating the requested path.
+    assert.equal(queued.ok, true);
+    assert.deepEqual(queued.changedFiles, []);
+    if (Array.isArray(queued.writes)) assert.deepEqual(queued.writes, []);
+    else if (typeof queued.writes === "number") assert.equal(queued.writes, 0);
+    assert.equal(readFileSync(path.join(workspace, "a.txt"), "utf8"), "scoped content: a.txt\n");
+    const events = readEvents(barrier);
+    const holderEnd = events.indexOf("end:holder");
+    const waiterStart = events.indexOf("start:waiter");
+    assert.ok(holderEnd >= 0, "the holder must finish");
+    assert.ok(waiterStart > holderEnd, "the default contender must start after the holder finishes");
+  } finally {
+    releaseBarrier(barrier);
+    await client.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("dsh_execute lock_dir broadens disjoint write locks and must contain write_files", { timeout: 60000 }, async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "dsh-headless-mcp-lock-dir-"));
+  const workspace = path.join(root, "workspace");
+  const sub = path.join(workspace, "sub");
+  const barrier = path.join(root, "barrier");
+  mkdirSync(sub, { recursive: true });
+  mkdirSync(barrier);
+  writeFileSync(path.join(sub, "a.txt"), "original\n", "utf8");
+  writeFileSync(path.join(workspace, "a.txt"), "original\n", "utf8");
+  const client = await connectMcp(
+    {
+      ...executeEnv(root),
+      MOCK_DSH_MODE: "scoped",
+      MOCK_DSH_BARRIER_DIR: barrier,
+      MOCK_DSH_RELEASE_FILE: "release",
+    },
+    "lock-dir",
+  );
+  try {
+    const holderPromise = client.callTool({
+      name: "dsh_execute",
+      arguments: {
+        task: "label:holder scoped edit sub/a.txt",
+        cwd: workspace,
+        permission: "workspace-write",
+        write_files: ["sub/a.txt"],
+        lock_dir: "sub",
+        timeout_sec: 30,
+      },
+    });
+    holderPromise.catch(() => {});
+    await waitForPath(path.join(barrier, "holder.start"));
+    const blocked = parse(
+      await client.callTool({
+        name: "dsh_execute",
+        arguments: {
+          task: "label:blocked scoped edit sub/b.txt",
+          cwd: workspace,
+          permission: "workspace-write",
+          write_files: ["sub/b.txt"],
+          lock_dir: "sub",
+          lock_wait_ms: 0,
+          timeout_sec: 30,
+        },
+      }),
+    );
+    assert.equal(blocked.ok, false);
+    assert.ok(blocked.conflict?.holderId);
+    assert.equal(existsSync(path.join(barrier, "blocked.start")), false);
+
+    releaseBarrier(barrier);
+    const held = parse(await holderPromise);
+    assert.equal(held.ok, true);
+    assert.ok(held.changedFiles.includes("sub/a.txt") || held.changedFiles.includes(path.join("sub", "a.txt")));
+    assert.equal(readFileSync(path.join(sub, "a.txt"), "utf8"), "scoped content: sub/a.txt\n");
+
+    const invalid = await client.callTool({
+      name: "dsh_execute",
+      arguments: {
+        task: "label:invalid scoped edit a.txt",
+        cwd: workspace,
+        permission: "workspace-write",
+        write_files: ["a.txt"],
+        lock_dir: "sub",
+        timeout_sec: 30,
+      },
+    });
+    assert.equal(invalid.isError, true);
+    const payload = parse(invalid);
+    assert.equal(payload.ok, false);
+    assert.equal(typeof payload.code, "string");
+    assert.equal(existsSync(path.join(barrier, "invalid.start")), false);
+  } finally {
+    releaseBarrier(barrier);
+    await client.close();
+    rmSync(root, { recursive: true, force: true });
   }
 });
 

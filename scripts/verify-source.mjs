@@ -41,6 +41,8 @@ const CHECK_FILES = [
   "src/execution-config.mjs",
   "src/execution-program-worker.mjs",
   "src/mcp-execution.mjs",
+  "src/resource-locks.mjs",
+  "src/scoped-edit.mjs",
   "packages/desktop-host/index.mjs",
   "packages/desktop-host/execution.mjs",
   "packages/desktop-host/turn-result.mjs",
@@ -76,6 +78,8 @@ const TEST_FILES = [
   "test/workspace-registry.test.mjs",
   "test/execution-config.test.mjs",
   "test/mcp-execution.test.mjs",
+  "test/resource-locks.test.mjs",
+  "test/scoped-edit.test.mjs",
   "packages/desktop-host/test/host.test.mjs",
   "packages/desktop-host/test/turn-result.test.mjs",
 ];

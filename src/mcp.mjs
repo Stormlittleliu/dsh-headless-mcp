@@ -3,7 +3,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { z } from "zod";
 import path from "node:path";
 import { VERSION, doctor, runPlan, scout } from "./core.mjs";
-import { bounded, runBridge, summarizeResult } from "./default-supervision.mjs";
+import { bounded, runBridge, runWithResourceLock, summarizeResult } from "./default-supervision.mjs";
 import { authStatus } from "./auth.mjs";
 import { listModels } from "./models.mjs";
 import { bootstrapRuntime, runtimeStatus } from "./runtime.mjs";
@@ -29,11 +29,8 @@ const server = new McpServer(
   { name: "dsh-headless-mcp", version: VERSION },
   {
     instructions:
-      "Use this server to delegate work to a DeepSeek Harness executor without a desktop host. " +
-      "dsh_execute runs exactly one task or plan, optionally scout=true for read-only context, and supervises by default. " +
-      "Inspect results with dsh_sessions/dsh_transcript and usage with dsh_usage. " +
-      "If a tool reports needs_api_key, call dsh_auth, ask the user for the provider key, then retry. " +
-      "dsh_runtime can bootstrap DSH; dsh_models shows the active profile's models.",
+      "Delegate to a DeepSeek Harness executor without a desktop host. Inspect via dsh_sessions/dsh_transcript and dsh_usage. " +
+      "On needs_api_key, call dsh_auth, then retry.",
   },
 );
 
@@ -63,6 +60,7 @@ function asError(error) {
     error: error.message,
     code: error.code || "ERROR",
   };
+  if (error.conflict !== undefined) payload.conflict = error.conflict;
   if (error.code === "MISSING_API_KEY") {
     payload.needs_api_key = true;
     payload.next_action = "Call dsh_auth, ask the user for their model provider key, configure it, then retry.";
@@ -114,9 +112,9 @@ const planSchema = z.object({
 server.registerTool(
   "dsh_execute",
   {
-    title: "Delegate a task or plan to a DeepSeek executor",
+    title: "Delegate task or plan",
     description:
-      "Run exactly one task or plan in a headless DeepSeek Harness session. Supervises by default; supervise:false uses the direct runner. scout=true or mode=scout gathers read-only context for a task. PTC is explicit opt-in; advice is advisory only.",
+      "Run one task/plan; supervises (false=direct); scout/mode=scout read-only; PTC opt-in; advice advisory.",
     inputSchema: {
       task: z.string().min(1).optional().describe("One complete task, with every constraint the executor needs."),
       plan: planSchema.optional().describe("A validated plan; use task or plan, never both."),
@@ -128,9 +126,13 @@ server.registerTool(
       ptc: z.boolean().optional().describe("Explicitly enable native PTC; never switched automatically."),
       supervise: z.boolean().optional().describe("Defaults to true; false uses the original direct runner."),
       timeout_sec: timeoutSchema,
+      write_files: z.array(z.string()).min(1).max(16).optional().describe("Relative files the executor may edit; implies a read-only executor."),
+      lock_dir: z.string().optional().describe("Relative directory that broadens write_files locking."),
+      lock_wait_ms: z.number().int().min(0).max(300000).optional().describe("Lock wait in milliseconds. Defaults to 30000."),
+      verify_lock: z.boolean().optional().describe("Exclusive workspace-root lock."),
     },
   },
-  async ({ task, plan, scout: scoutMode, mode, cwd, permission, session_id, ptc, supervise, timeout_sec }, extra) => {
+  async ({ task, plan, scout: scoutMode, mode, cwd, permission, session_id, ptc, supervise, timeout_sec, write_files, lock_dir, lock_wait_ms, verify_lock }, extra) => {
     const target = cwd ? path.resolve(cwd) : process.cwd();
     try {
       const bridge = await runBridge({
@@ -145,6 +147,10 @@ server.registerTool(
         ptc,
         supervise: supervise !== false,
         signal: extra?.signal,
+        writeFiles: write_files,
+        lockDir: lock_dir,
+        waitMs: lock_wait_ms,
+        verify: verify_lock === true,
       });
       record({ ...bridge.ledger, result: bridge.result });
       return asText(bridge.response);
@@ -166,8 +172,8 @@ if (legacyTools) {
   server.registerTool(
     "dsh_run_plan",
     {
-      title: "Execute a structured plan with DeepSeek (legacy)",
-      description: "Validate and run a plan, optionally with an explicit shell verify command.",
+      title: "Run plan (legacy)",
+      description: "Validate/run a plan; optional shell verify.",
       inputSchema: {
         plan: planSchema.describe("The planner's plan."),
         cwd: cwdSchema,
@@ -177,17 +183,14 @@ if (legacyTools) {
         timeout_sec: timeoutSchema,
       },
     },
-    async ({ plan, cwd, permission, mode, verify, timeout_sec }) => {
+    async ({ plan, cwd, permission, mode, verify, timeout_sec }, extra) => {
       const target = cwd ? path.resolve(cwd) : process.cwd();
       try {
-        const result = await runPlan({
-          plan,
-          cwd: target,
-          permission: permission ?? "workspace-write",
-          mode: mode ?? "strict",
-          verify,
-          timeoutSec: timeout_sec ?? 1800,
-        });
+        const result = await runWithResourceLock(
+          { cwd: target, permission: permission ?? "workspace-write", verify: Boolean(verify), timeoutSec: timeout_sec ?? 1800, signal: extra?.signal },
+          ({ signal, onEvent, onRunStart, timeoutSec }) =>
+            runPlan({ plan, cwd: target, permission: permission ?? "workspace-write", mode: mode ?? "strict", verify, signal, onEvent, onRunStart, timeoutSec }),
+        );
         record({
           tool: "dsh_run_plan",
           task: plan.goal,
@@ -208,18 +211,22 @@ if (legacyTools) {
   server.registerTool(
     "dsh_scout",
     {
-      title: "Gather bounded repository context (legacy)",
-      description: "Read-only reconnaissance that returns a bounded context pack.",
+      title: "Scout (legacy)",
+      description: "Read-only bounded context.",
       inputSchema: {
         task: z.string().min(1).describe("The task the planner will make a plan for."),
         cwd: cwdSchema,
         timeout_sec: timeoutSchema,
       },
     },
-    async ({ task, cwd, timeout_sec }) => {
+    async ({ task, cwd, timeout_sec }, extra) => {
       const target = cwd ? path.resolve(cwd) : process.cwd();
       try {
-        const result = await scout({ task, cwd: target, timeoutSec: timeout_sec ?? 900 });
+        const result = await runWithResourceLock(
+          { cwd: target, permission: "read-only", timeoutSec: timeout_sec ?? 900, signal: extra?.signal },
+          ({ signal, onEvent, onRunStart, timeoutSec }) =>
+            scout({ task, cwd: target, signal, onEvent, onRunStart, timeoutSec }),
+        );
         record({ tool: "dsh_scout", task, cwd: target, permission: "read-only", result });
         return asText({
           ok: result.ok,
@@ -240,9 +247,9 @@ if (legacyTools) {
 server.registerTool(
   "dsh_sessions",
   {
-    title: "List recent headless DSH sessions",
+    title: "List sessions",
     description:
-      "List DeepSeek Harness headless sessions persisted on this machine, newest first, with session id, working directory, update time, and log size.",
+      "List DSH sessions newest first: id, cwd, time, size.",
     inputSchema: {
       limit: z.number().int().min(1).max(100).optional().describe("Maximum sessions to return. Defaults to 20."),
     },
@@ -259,9 +266,9 @@ server.registerTool(
 server.registerTool(
   "dsh_transcript",
   {
-    title: "Read what a DeepSeek executor did",
+    title: "Read transcript",
     description:
-      "Render a persisted DSH session or a run directory as a readable transcript: prompt, reasoning summaries, tool calls, tool results, and the final report. Use it after a failure or to audit an executor run.",
+      "Render DSH session/run: prompt, reasoning, tools, results, report; audit.",
     inputSchema: {
       session_id: z.string().optional().describe("DSH session id returned by dsh_execute or dsh_run_plan."),
       run_dir: z.string().optional().describe("Run directory containing stdout.jsonl."),
@@ -296,9 +303,9 @@ server.registerTool(
 server.registerTool(
   "dsh_usage",
   {
-    title: "Inspect how agents have used DSH",
+    title: "DSH usage",
     description:
-      "Report the local usage ledger: call counts, success rate, wall time, and token usage grouped by caller agent, tool, and day. Use it to see which MCP clients are delegating to DeepSeek and what they cost. The ledger is local-only and stores task hashes by default.",
+      "Local ledger: calls, success, wall time, tokens by caller/tool/day; hashed tasks.",
     inputSchema: {
       action: z.enum(["summary", "events"]).optional().describe("summary aggregates; events returns recent raw ledger rows. Defaults to summary."),
       since_days: z.number().int().min(1).max(3650).optional().describe("Only include calls from the last N days. Defaults to 30."),
@@ -325,9 +332,9 @@ server.registerTool(
 server.registerTool(
   "dsh_runtime",
   {
-    title: "Inspect or bootstrap the DSH runtime",
+    title: "DSH runtime",
     description:
-      "Report the selected DSH backend (local CLI, npx bootstrap, or unavailable) and the pinned DSH version. action=bootstrap downloads the pinned @deepseek-ai/dsh runtime through npm when no local dsh is installed. Use it when dsh_execute reports a missing DSH CLI.",
+      "Report backend/pinned version; bootstrap installs pinned DSH via npm.",
     inputSchema: {
       action: z.enum(["status", "bootstrap"]).optional().describe("status reports the backend; bootstrap fetches the pinned DSH npm runtime. Defaults to status."),
       timeout_sec: z.number().int().min(60).max(3600).optional().describe("Bootstrap timeout in seconds. Defaults to 900."),
@@ -349,9 +356,9 @@ server.registerTool(
 server.registerTool(
   "dsh_models",
   {
-    title: "List DSH models and the default model",
+    title: "DSH models",
     description:
-      "List the active DSH profile's default provider/model and configured model ids by reading `dsh --profile <profile> --dump-config`. The stock headless profile defaults to deepseek-flash. Does not need an API key.",
+      "List active profile default provider/model, ids; deepseek-flash; no key.",
     inputSchema: {},
   },
   async () => {
@@ -366,9 +373,9 @@ server.registerTool(
 server.registerTool(
   "dsh_auth",
   {
-    title: "Check or explain model provider key setup",
+    title: "Model key setup",
     description:
-      "Call this first when an executor tool reports needs_api_key. Reports whether a model provider credential (DeepSeek, Anthropic, OpenAI, etc.) or a configured DSH profile provider is available, without returning the key, and returns setup instructions. DSH selects the actual provider/model from the active profile.",
+      "On needs_api_key: report provider availability (not key), setup; profile decides.",
     inputSchema: {},
   },
   async () => asText(authStatus()),
@@ -377,9 +384,9 @@ server.registerTool(
 server.registerTool(
   "dsh_doctor",
   {
-    title: "Check the DSH executor bridge",
+    title: "DSH bridge check",
     description:
-      "Report whether the dsh CLI, model provider credential, runs directory, ledger path, proxy environment, and Node runtime are available.",
+      "Report CLI, credential, runs, ledger, proxy, Node.",
     inputSchema: {},
   },
   async () => {

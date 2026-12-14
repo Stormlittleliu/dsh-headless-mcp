@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { resolveDshBackend, runtimeStatus } from "./runtime.mjs";
 import { authStatus, missingModelCredentialError, resolveModelCredential } from "./auth.mjs";
-import { createProcessLifecycle } from "./run-lifecycle.mjs";
+import { createProcessLifecycle, monotonicNow } from "./run-lifecycle.mjs";
 import { writePtcProfilePatch } from "./ptc-profile.mjs";
 import { resolveWindowsShell } from "./windows-shell.mjs";
 
@@ -41,7 +41,6 @@ export function apiKeyStatus() {
   return authStatus({ home: dshHome(), profile: dshProfile() });
 }
 
-/** DeepSeek key only. Third-party providers use their own env/profile credentials. */
 export function readDeepSeekKey() {
   return resolveModelCredential({ home: dshHome(), profile: dshProfile() }).deepseekKey;
 }
@@ -58,30 +57,22 @@ function makeRunDir(runsDir) {
   return dir;
 }
 
-function emitProgress(callback, payload) {
+function emit(callback, payload) {
   if (typeof callback !== "function") return;
   try {
     const pending = callback(payload);
     if (pending && typeof pending.then === "function") pending.catch(() => {});
   } catch {
-    // Progress callbacks are advisory. A callback failure must never change
-    // the executor result or leak the raw transcript.
+    // Advisory only.
   }
 }
 
-function emitRunStart(callback, payload) {
-  if (typeof callback !== "function") return;
-  try {
-    // Internal launch identity is intentionally synchronous: the supervisor
-    // must be able to persist the active run before the first event arrives.
-    const pending = callback(payload);
-    if (pending && typeof pending.then === "function") pending.catch(() => {});
-  } catch {
-    // Launch identity is advisory; it must never change the run result.
-  }
+function timeoutSeconds(value, allowExpired = false) {
+  const seconds = Number(value);
+  if (!Number.isFinite(seconds) || seconds < 0 || (!allowExpired && seconds === 0)) throw new RangeError("timeoutSec must be a positive number of seconds.");
+  return seconds;
 }
 
-/** Spawn `dsh --profile headless` and collect its NDJSON event stream. */
 export async function runHeadless(options) {
   const {
     task,
@@ -103,6 +94,7 @@ export async function runHeadless(options) {
 
   if (!task || !task.trim()) throw new Error("A non-empty task is required.");
   if (!existsSync(cwd)) throw new Error(`Working directory not found: ${cwd}`);
+  const timeout = timeoutSeconds(timeoutSec) * 1000;
 
   const backend = resolveDshBackend({ explicit: dshCli });
   const runDir = makeRunDir(runsDir);
@@ -138,6 +130,7 @@ export async function runHeadless(options) {
     "--json",
     "--permission-mode",
     permission,
+    ...(permission === "read-only" ? ["--approval-policy", "never"] : []),
   ];
   if (sessionId) args.push("--session-id", sessionId);
   args.push("-");
@@ -175,7 +168,9 @@ export async function runHeadless(options) {
       reportReceived &&
       reason !== "error" &&
       reason !== "aborted" &&
-      !summary.error;
+      !summary.error &&
+      summary.cleanupConfirmed === true &&
+      !summary.drainTimedOut;
     return {
       ok,
       exitCode,
@@ -212,8 +207,6 @@ export async function runHeadless(options) {
   };
 
   if (signal?.aborted) {
-    // An already-cancelled run must not launch the CLI at all. Build the same
-    // result shape as the lifecycle abort path, but without spawning a child.
     writeFileSync(path.join(runDir, "stdout.jsonl"), "", "utf8");
     writeFileSync(path.join(runDir, "stderr.log"), "", "utf8");
     const result = resultFor({
@@ -254,9 +247,7 @@ export async function runHeadless(options) {
     });
   }
 
-  // A pre-aborted signal returns above without spawning, so this callback is
-  // only emitted for an actual launch. It is independent of onEvent.
-  if (child.pid) emitRunStart(onRunStart, { runId: path.basename(runDir), runDir });
+  if (child.pid) emit(onRunStart, { runId: path.basename(runDir), runDir });
 
   const parseEventLine = (line) => {
     const trimmed = String(line).trim();
@@ -265,7 +256,6 @@ export async function runHeadless(options) {
     try {
       event = JSON.parse(trimmed);
     } catch {
-      // non-JSON stdout is preserved in the raw log
       return;
     }
     if (!event || typeof event !== "object" || Array.isArray(event)) return;
@@ -274,8 +264,6 @@ export async function runHeadless(options) {
     counts.events += 1;
     counts.types[type] = (counts.types[type] || 0) + 1;
 
-    // Session evidence must come from the runtime's NDJSON, never from the
-    // caller's requested session-id fallback.
     const reportedSessionId = typeof event.sessionId === "string" && event.sessionId ? event.sessionId : null;
     if ((event.type === "session" || event.type === "final") && reportedSessionId) {
       resolvedSessionId = reportedSessionId;
@@ -304,7 +292,7 @@ export async function runHeadless(options) {
       counts: { ...counts, types: { ...counts.types } },
     };
     if (resolvedSessionId) payload.sessionId = resolvedSessionId;
-    emitProgress(onEvent, payload);
+    emit(onEvent, payload);
   };
 
   const handleChunk = (chunk) => {
@@ -318,8 +306,6 @@ export async function runHeadless(options) {
     }
   };
 
-  const minimumTimeout = process.env.DSH_HEADLESS_TEST === "1" ? 0.05 : 30;
-  const timeout = Math.max(minimumTimeout, Number(timeoutSec) || 0) * 1000;
   lifecycle = createProcessLifecycle(child, {
     timeoutMs: timeout,
     signal,
@@ -333,7 +319,6 @@ export async function runHeadless(options) {
   });
 
   await lifecycle.done;
-  // A final line without a trailing newline is still valid NDJSON tail data.
   if (buffer.trim()) parseEventLine(buffer);
   buffer = "";
   const summary = lifecycle.snapshot();
@@ -379,6 +364,9 @@ export async function runPlan(options) {
     runsDir,
     dshCli,
     sessionId,
+    signal,
+    onEvent,
+    onRunStart,
   } = options;
   const check = validatePlan(plan);
   if (!check.valid) throw new Error(`Invalid plan: ${check.errors.join("; ")}`);
@@ -387,6 +375,7 @@ export async function runPlan(options) {
     .replaceAll("{{PLAN}}", formatPlan(plan))
     .replaceAll("{{WORKDIR}}", cwd)
     .replaceAll("{{ACCEPTANCE}}", (plan.acceptance || []).join("\n"));
+  const startedAt = monotonicNow();
   const result = await runHeadless({
     task: prompt,
     cwd,
@@ -395,11 +384,13 @@ export async function runPlan(options) {
     runsDir,
     dshCli,
     sessionId,
+    signal,
+    onEvent,
+    onRunStart,
     label: `run-plan:${mode}`,
   });
-  // Verification is only meaningful after a successful headless run. This is
-  // the documented behavior; the verify object keeps its legacy shape.
-  const verifyResult = verify && result.ok ? await runShell(verify, cwd, Math.min(timeoutSec, 900)) : null;
+  const remainingSec = Math.max(0, Math.min(900, timeoutSec - (monotonicNow() - startedAt) / 1000));
+  const verifyResult = verify && result.ok && result.cleanupConfirmed === true ? await runShell(verify, cwd, remainingSec, { signal }) : null;
   const legacyVerify = verifyResult
     ? {
         command: verifyResult.command,
@@ -410,10 +401,23 @@ export async function runPlan(options) {
         output: verifyResult.output,
       }
     : null;
-  const ok = result.ok && (!legacyVerify || legacyVerify.ok);
+  const verifyTimedOut = !!verifyResult?.timedOut;
+  const aborted = !!(result.aborted || verifyResult?.aborted);
+  const timedOut = !!(result.timedOut || verifyTimedOut);
+  const cleanupConfirmed = result.cleanupConfirmed === true && (!verifyResult || verifyResult.cleanupConfirmed === true);
+  const ok = result.ok && cleanupConfirmed && !timedOut && !aborted && (!legacyVerify || legacyVerify.ok);
   const combined = {
     ...result,
     ok,
+    timedOut,
+    aborted,
+    reason: timedOut ? "timeout" : aborted ? "aborted" : result.reason,
+    deadlinePhase: verifyTimedOut ? verifyResult.deadlinePhase : result.deadlinePhase,
+    drainTimedOut: !!(result.drainTimedOut || verifyResult?.drainTimedOut),
+    cleanupConfirmed,
+    timings: verifyTimedOut
+      ? { ...result.timings, deadline: (result.timings.deadline ?? result.timings.exit ?? 0) + (verifyResult.timings.deadline ?? 0) }
+      : result.timings,
     plan: { goal: plan.goal, steps: plan.steps.length },
     verify: legacyVerify,
   };
@@ -422,7 +426,7 @@ export async function runPlan(options) {
 }
 
 export async function scout(options) {
-  const { task, cwd = process.cwd(), timeoutSec = 900, out, runsDir, dshCli } = options;
+  const { task, cwd = process.cwd(), timeoutSec = 900, out, runsDir, dshCli, signal, onEvent, onRunStart } = options;
   const prompt = readPrompt("scout.md").replaceAll("{{TASK}}", task).replaceAll("{{WORKDIR}}", cwd);
   const result = await runHeadless({
     task: prompt,
@@ -431,6 +435,9 @@ export async function scout(options) {
     timeoutSec,
     runsDir,
     dshCli,
+    signal,
+    onEvent,
+    onRunStart,
     label: "scout",
   });
   const contextPath = out || path.join(result.runDir, "CONTEXT.md");
@@ -440,6 +447,26 @@ export async function scout(options) {
 
 export async function runShell(command, cwd, timeoutSec = 900, options = {}) {
   const { signal, drainGraceMs, killGraceMs } = options;
+  const seconds = timeoutSeconds(timeoutSec, true);
+  const expired = seconds === 0;
+  if (signal?.aborted || expired) {
+    const aborted = signal?.aborted === true;
+    const timedOut = expired && !aborted;
+    return {
+      command,
+      exitCode: null,
+      ok: false,
+      timedOut,
+      reason: aborted ? "aborted" : "timeout",
+      aborted,
+      timings: { spawn: 0, firstEvent: null, firstTool: null, final: null, exit: null, close: null, deadline: timedOut ? 0 : null },
+      deadlinePhase: timedOut ? "before-first-event" : null,
+      drainTimedOut: false,
+      cleanupConfirmed: true,
+      wallSeconds: 0,
+      output: "",
+    };
+  }
   const isWin = process.platform === "win32";
   const child = isWin
     ? spawn(resolveWindowsShell(), ["/d", "/s", "/c", command], {
@@ -454,9 +481,8 @@ export async function runShell(command, cwd, timeoutSec = 900, options = {}) {
       });
   let stdout = "";
   let stderr = "";
-  const minimumTimeout = process.env.DSH_HEADLESS_TEST === "1" ? 0.05 : 10;
   const lifecycle = createProcessLifecycle(child, {
-    timeoutMs: Math.max(minimumTimeout, Number(timeoutSec) || 0) * 1000,
+    timeoutMs: seconds * 1000,
     signal,
     drainGraceMs,
     killGraceMs,

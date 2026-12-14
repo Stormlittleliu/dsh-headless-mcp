@@ -60,8 +60,8 @@ fixture by platform (`process.platform === "win32" ? "mock-dsh.cmd" : "mock-dsh.
 | # | Check | Threshold | On failure |
 |---|---|---|---|
 | 1 | Direct runtime dependencies | `dependencies` + `optionalDependencies` + `bundledDependencies` <= **2** | exit 1, lists the offending names |
-| 2 | Bridge unpacked size | all packed files except the 14 exact accounting-bucket paths <= **250 KiB** (256,000 B) | exit 1, prints bridge bytes and the full unpacked total |
-| 3 | Add-on accounting bucket unpacked size | exactly the 14 bucket paths, all required, <= **352 KiB** (360,448 B), additive to the bridge cap | exit 1, names a missing path or prints the add-on bytes |
+| 2 | Bridge unpacked size | all packed files except the 16 exact accounting-bucket paths <= **250 KiB** (256,000 B) | exit 1, prints bridge bytes and the full unpacked total |
+| 3 | Add-on accounting bucket unpacked size | exactly the 16 bucket paths, all required, <= **384 KiB** (393,216 B), additive to the bridge cap | exit 1, names a missing path or prints the add-on bytes |
 | 4 | Packed tarball size | <= **250 KiB** (256,000 B) | exit 1, prints measured bytes and KiB |
 | 5 | Largest packed file | <= **100 KiB** per file | exit 1, names the file |
 | 6 | Runtime blobs | no blob extensions (`.exe`, `.dll`, `.so`, `.dylib`, `.node`, `.wasm`, archives, installers, ...); files under `runtimes/` must be JSON | exit 1, names the packaged path |
@@ -84,8 +84,10 @@ The accounting bucket is an exact allowlist, one path each:
 12. `src/ptc-advice.mjs`
 13. `src/project-tools.mjs`
 14. `src/default-supervision.mjs`
+15. `src/resource-locks.mjs`
+16. `src/scoped-edit.mjs`
 
-The fourteen paths are a size-accounting bucket, not a list of optional runtime
+The sixteen paths are a size-accounting bucket, not a list of optional runtime
 dependencies. Most are opt-in execution/workspace modules, but
 `src/default-supervision.mjs` is imported by the default `bin/mcp.mjs` bridge and
 itself imports `src/ptc-advice.mjs`, so both are default runtime dependencies.
@@ -94,11 +96,11 @@ The bucket only decides which bytes are counted outside the 250 KiB bridge cap.
 The script prints the full real `unpackedSize` from npm, the bridge subtotal,
 the add-on subtotal, both headrooms, and the packed/largest-file numbers. The
 bridge subtotal is the full real unpacked total minus the add-on subtotal, so
-bytes outside the fourteen paths cannot escape the 250 KiB cap. The add-on cap
+bytes outside the sixteen paths cannot escape the 250 KiB cap. The add-on cap
 is additive: the package has no separate combined-total cap, so in principle
-both caps together allow at most 602 KiB (616,448 B) unpacked. All fourteen
+both caps together allow at most 634 KiB (649,216 B) unpacked. All sixteen
 paths must appear in the `npm pack` file set; a missing one is a failure even
-when the remaining files are small. The same fourteen paths are required by
+when the remaining files are small. The same sixteen paths are required by
 `scripts/check-runtime.mjs` in the explicit `package.json` `files` list and on
 disk, along with the `dsh-headless-execution` -> `bin/mcp-execution.mjs` and
 `dsh-workspace` -> `bin/dsh-workspace.mjs` bin mappings.
@@ -119,16 +121,21 @@ comes from the same scorecard ("Bridge deps: direct runtime dependencies
 they catch an unnamed runtime artifact even when its extension is not in the
 blob list.
 
-The 352 KiB add-on budget is an additive accounting allowance for the 0.2.6
-`dsh-workspace` workspace/project tooling plus the 0.2.4 execution preview. It
-is the previous 288 KiB execution allowance plus an explicit 64 KiB for the five
+The 384 KiB add-on budget is an additive accounting allowance for the 0.2.6
+`dsh-workspace` workspace/project tooling plus the 0.2.4 execution preview,
+extended for the scheduler/publisher/integration modules
+(`src/resource-locks.mjs`, `src/scoped-edit.mjs`). It is the previous 352 KiB
+allowance (the 288 KiB execution allowance plus an explicit 64 KiB for the five
 new modules (`bin/dsh-workspace.mjs`, `src/workspace-registry.mjs`,
 `src/ptc-advice.mjs`, `src/project-tools.mjs`, `src/default-supervision.mjs`)
-and the additional supervisor code. Its scope is exactly the fourteen paths
-above, not a general size increase and not a replacement for the bridge cap.
-All fourteen are required, so the allowance cannot be claimed by shipping only
-the smallest modules. The packed, per-file, dependency, blob, telemetry, and
-secret checks are unchanged and apply to the whole package and add-on set.
+and the additional supervisor code) plus an explicit 32 KiB for those
+scheduler/publisher/integration modules: 352 KiB + 32 KiB = 384 KiB (that is,
+288 KiB + 64 KiB + 32 KiB = 384 KiB).
+Its scope is exactly the sixteen paths above, not a general size increase and
+not a replacement for the bridge cap. All sixteen are required, so the
+allowance cannot be claimed by shipping only the smallest modules. The packed,
+per-file, dependency, blob, telemetry, and secret checks are unchanged and
+apply to the whole package and add-on set.
 
 Changing a budget or the add-on allowlist requires updating `BUDGETS` (and
 `ADDON_FILES`) in `scripts/check-budget.mjs`, this table, and the EXECUTION-PLAN
@@ -138,7 +145,9 @@ same review as adding a dependency.
 ## Current measurements
 
 Snapshot from a local `npm pack --dry-run --json` run on 0.2.4 (Node 24.x,
-Windows x64; rerun the script for live values). `docs/hardening.md` is
+Windows x64; rerun the script for live values). This dated snapshot predates the
+accounting-bucket expansion from 9 to 16 paths and from 288 KiB to 384 KiB, so
+its add-on row is retained only as a baseline. `docs/hardening.md` is
 repository-only and is not on the npm `files` list, so this file is not counted
 in the measurements.
 
@@ -146,8 +155,8 @@ in the measurements.
 |---|---|---|---|
 | Direct runtime dependencies | 2 (`@modelcontextprotocol/sdk`, `zod`) | <= 2 | 0 |
 | Full unpacked package (reported total) | 529,470 B (517.1 KiB) | no separate total; bridge + add-on caps | n/a |
-| Bridge unpacked (all files except the 9 add-on paths) | 250,908 B (245.0 KiB) | <= 250 KiB | 5,092 B (5.0 KiB) |
-| Add-on unpacked (9 exact paths) | 278,562 B (272.0 KiB) | <= 288 KiB | 16,350 B (16.0 KiB) |
+| Bridge unpacked (all files except the 9 add-on paths in the 0.2.4 snapshot) | 250,908 B (245.0 KiB) | <= 250 KiB | 5,092 B (5.0 KiB) |
+| Add-on unpacked (9 exact paths in the 0.2.4 snapshot) | 278,562 B (272.0 KiB) | <= 288 KiB in the snapshot (current gate: 384 KiB) | 16,350 B (16.0 KiB) in the snapshot |
 | Packed tarball | 134,878 B (131.7 KiB) | <= 250 KiB | 121,122 B (118.3 KiB) |
 | Packed entries | 78 | n/a | n/a |
 | Largest packed file | `src/supervisor.mjs`, 67,439 B (65.9 KiB) | <= 100 KiB | 34,961 B (34.1 KiB) |
@@ -156,7 +165,7 @@ in the measurements.
 
 Notes:
 
-- The package contains the bridge plus the fourteen accounting-bucket files:
+- The package contains the bridge plus the sixteen accounting-bucket files:
   JavaScript, Markdown, JSON schema, SVG assets and `runtimes/manifest.json`. No
   DSH runtime binaries are bundled; the runtime is resolved at execution time
   (local DSH or pinned npx bootstrap).
@@ -177,8 +186,8 @@ Enforced by the budget gate or by existing checks/tests:
 | No credentials or key literals in shipped source | Gate check 8 (`src/`, `bin/`, including add-on code) |
 | No runtime blobs in the npm package | Gate check 6; `runtimes/manifest.json` is data only |
 | Direct runtime dependency count stays <= 2 | Gate check 1 |
-| Bridge package stays under 250 KiB unpacked, excluding the 14 accounting-bucket paths | Gate check 2 |
-| Add-on accounting bucket is exactly 14 required, allowlisted files and stays under 352 KiB | Gate check 3; `scripts/check-runtime.mjs` |
+| Bridge package stays under 250 KiB unpacked, excluding the 16 accounting-bucket paths | Gate check 2 |
+| Add-on accounting bucket is exactly 16 required, allowlisted files and stays under 384 KiB | Gate check 3; `scripts/check-runtime.mjs` |
 | Whole package packed tarball stays under 250 KiB and no file exceeds 100 KiB | Gate checks 4-5 |
 | Task text is not stored in the ledger by default (SHA-256 hash + length only) | `src/ledger.mjs`; `test/core.test.mjs` ("ledger stores task hashes, not task text") |
 | Opt-in task previews are redacted (`sk-`, `ghp_` shapes) | `src/ledger.mjs` `taskHash`/preview path; `test/core.test.mjs` |
@@ -239,10 +248,10 @@ These are deliberate limits of this stage, not silent failures:
 - **Bridge unpacked size**: inspect the failing non-add-on files with
   `npm pack --dry-run --json`; trim generated docs, move dev-only material out
   of `files`, or delete stale assets. Do not raise the budget to hide drift.
-- **Add-on unpacked size**: the fourteen accounting-bucket paths are fixed and all are required;
-  reduce the add-on code/docs or revisit the 352 KiB allowance through the
+- **Add-on unpacked size**: the sixteen accounting-bucket paths are fixed and all are required;
+  reduce the add-on code/docs or revisit the 384 KiB allowance through the
   review in "Budget provenance". Removing a required path is not a size fix:
-  the gate fails when any of the fourteen is missing.
+  the gate fails when any of the sixteen is missing.
 - **Packed size**: the whole package tarball, including the add-ons, must stay
   at or below 250 KiB. Trim files rather than raising the cap.
 - **Runtime blob**: find the packaged path, remove it from `package.json`

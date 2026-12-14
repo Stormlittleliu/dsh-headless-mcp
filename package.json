@@ -70,6 +70,8 @@
     "src/ptc-advice.mjs",
     "src/project-tools.mjs",
     "src/default-supervision.mjs",
+    "src/resource-locks.mjs",
+    "src/scoped-edit.mjs",
     "runtimes/",
     "skills/",
     "integrations/",

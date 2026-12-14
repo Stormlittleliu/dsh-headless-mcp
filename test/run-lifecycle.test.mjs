@@ -13,6 +13,8 @@ import { createLifecycleState, createProcessLifecycle, killProcessTree } from ".
 const here = path.dirname(fileURLToPath(import.meta.url));
 const mockCli = path.join(here, "fixtures", process.platform === "win32" ? "mock-dsh.cmd" : "mock-dsh.sh");
 if (process.platform !== "win32") chmodSync(mockCli, 0o755);
+const slow = process.platform === "win32" ? "ping -n 30 127.0.0.1" : "sleep 30";
+const plan = { goal: "g", steps: [{ title: "t", action: "a" }], acceptance: ["a"] };
 
 const savedEnv = { ...process.env };
 
@@ -832,9 +834,8 @@ test("runPlan verification keeps the legacy shape and uses verify.ok", async (t)
 
 test("runShell uses the shared lifecycle for timeout and cleanup", async (t) => {
   setup(t);
-  const command = process.platform === "win32" ? "ping -n 30 127.0.0.1" : "sleep 30";
   const started = performance.now();
-  const result = await runShell(command, here, 0.2, { drainGraceMs: 50, killGraceMs: 2000 });
+  const result = await runShell(slow, here, 0.2, { drainGraceMs: 50, killGraceMs: 2000 });
   const elapsed = performance.now() - started;
 
   assert.equal(result.timedOut, true);
@@ -845,4 +846,22 @@ test("runShell uses the shared lifecycle for timeout and cleanup", async (t) => 
   assert.equal(result.deadlinePhase, "before-first-event");
   assert.ok(elapsed >= 150, `shell timeout fired too early (${Math.round(elapsed)} ms)`);
   assert.ok(elapsed < 8000, `shell timeout cleanup took too long (${Math.round(elapsed)} ms)`);
+});
+
+test("runPlan remaining budget", async (t) => {
+  setup(t, { MOCK_DSH_MODE: "hold-before-final", MOCK_DSH_FINAL_DELAY_MS: "1400" });
+  delete process.env.DSH_HEADLESS_TEST;
+  const result = await runPlan({ plan, cwd: here, verify: slow, timeoutSec: 3 });
+  assert.deepEqual([result.verify.timedOut, result.timedOut, result.ok], [true, true, false]);
+  const deadlineMinusExit = result.timings.deadline - result.timings.exit;
+  assert.ok(deadlineMinusExit >= 0 && deadlineMinusExit < 2400);
+});
+
+test("runPlan late abort", async (t) => {
+  setup(t);
+  const ctrl = new AbortController();
+  const running = runPlan({ plan, cwd: here, verify: slow, timeoutSec: 10, signal: ctrl.signal });
+  setTimeout(() => ctrl.abort(), 3000);
+  const result = await running;
+  assert.deepEqual([result.aborted, result.ok, result.verify.ok], [true, false, false]);
 });

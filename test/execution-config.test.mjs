@@ -481,6 +481,44 @@ describe("fixed verification", () => {
     });
   });
 
+  test("keeps a completed exit when the signal aborts after the child exits", async () => {
+    const fixture = preparedFixture();
+    const marker = path.join(fixture.base, "signal-aborted-after-exit");
+    // The verifier writes the marker synchronously before it exits, so this fake
+    // signal can only report aborted once the child has completed. Arming it on
+    // listener registration keeps the pre-spawn reads false without relying on
+    // timing.
+    let armed = false;
+    const signal = {
+      get aborted() {
+        return armed && existsSync(marker);
+      },
+      addEventListener() {
+        armed = true;
+      },
+      removeEventListener() {},
+    };
+    fixture.config.commands.check = {
+      file: process.execPath,
+      args: [fixture.verifier, "env", marker],
+    };
+
+    const result = await verifyFixed(
+      {
+        verification: { command: "check" },
+        cwd: fixture.config.roots.a,
+        signal,
+        timeoutSec: 10,
+      },
+      fixture.config,
+    );
+
+    assert.equal(result.ok, true);
+    assert.equal(result.exitCode, 0);
+    assert.equal(result.cleanupConfirmed, true);
+    assert.equal(result.summary, 'Verification command "check" passed.');
+  });
+
   test("reports a definite nonzero failure without leaking output", async () => {
     const fixture = preparedFixture({ mode: "fail" });
     process.env.DSH_TEST_SECRET = "provider-secret-must-not-appear";

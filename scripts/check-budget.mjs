@@ -12,11 +12,12 @@
  *
  * Budgets (see docs/hardening.md):
  *   - direct runtime dependencies (dependencies + optional + bundled) <= 2
- *   - bridge unpacked size <= 250 KiB: every packed file except the 14 exact
+ *   - bridge unpacked size <= 250 KiB: every packed file except the 16 exact
  *     opt-in add-on paths (binding EXECUTION-PLAN scorecard)
- *   - opt-in add-on unpacked size <= 352 KiB across exactly the 14 paths; all 14
+ *   - opt-in add-on unpacked size <= 384 KiB across exactly the 16 paths; all 16
  *     must be present in the packed file set (288 KiB baseline + 64 KiB for the
- *     five workspace/project modules and additional supervisor code)
+ *     five workspace/project modules and additional supervisor code + 32 KiB for
+ *     the scheduler/publisher/integration modules)
  *   - npm package packed tarball size <= 250 KiB
  *   - no single packed file > 100 KiB (catches unnamed runtime blobs)
  *   - no runtime blob extensions / non-JSON files under runtimes/
@@ -37,15 +38,17 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const BUDGETS = {
   maxDirectDependencies: 2,
   maxUnpackedBytes: 250 * 1024,
-  // 352 KiB = 288 KiB execution baseline + 64 KiB explicit additive allowance
-  // for the five workspace/project modules and additional supervisor code.
-  maxAddonUnpackedBytes: 352 * 1024,
+  // 384 KiB = 288 KiB execution baseline + 64 KiB for the five workspace/project
+  // modules and additional supervisor code + 32 KiB for the
+  // scheduler/publisher/integration modules (resource locks and scoped edits).
+  maxAddonUnpackedBytes: 384 * 1024,
   maxPackedBytes: 250 * 1024,
   maxSingleFileBytes: 100 * 1024,
 };
 
-// Exact 0.2.6 opt-in workspace/project add-on. These are the only paths excluded
-// from the binding bridge cap; every one must be present in the packed file set.
+// Exact 0.2.6 opt-in workspace/project plus scheduler/publisher/integration
+// add-on. These are the only paths excluded from the binding bridge cap; every
+// one must be present in the packed file set.
 const ADDON_FILES = [
   "bin/mcp-execution.mjs",
   "src/allocation.mjs",
@@ -61,6 +64,8 @@ const ADDON_FILES = [
   "src/ptc-advice.mjs",
   "src/project-tools.mjs",
   "src/default-supervision.mjs",
+  "src/resource-locks.mjs",
+  "src/scoped-edit.mjs",
 ];
 const ADDON_FILE_SET = new Set(ADDON_FILES);
 
@@ -404,7 +409,7 @@ function main() {
     return;
   }
   console.log(
-    `RESULT: PASS (deps <= ${BUDGETS.maxDirectDependencies}, bridge unpacked <= 250 KiB, add-on unpacked <= 352 KiB across ${ADDON_FILES.length} files, packed <= 250 KiB, no runtime blobs, no telemetry/secrets)`,
+    `RESULT: PASS (deps <= ${BUDGETS.maxDirectDependencies}, bridge unpacked <= 250 KiB, add-on unpacked <= 384 KiB across ${ADDON_FILES.length} files, packed <= 250 KiB, no runtime blobs, no telemetry/secrets)`,
   );
 }
 

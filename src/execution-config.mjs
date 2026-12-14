@@ -890,8 +890,14 @@ export async function verifyFixed(request, config) {
   }
 
   const cleanupConfirmed = snapshot?.cleanupConfirmed === true;
-  const timedOut = snapshot?.timedOut === true;
-  const aborted = snapshot?.aborted === true || signal?.aborted === true;
+  // After launch, the lifecycle latch owns the terminal classification. A
+  // signal that aborts only after the child's exit has already won the latch
+  // (for example during drain) must not reclassify a completed exit as
+  // cancelled. The raw signal state is only a fallback when no winner exists.
+  const terminalWinner = snapshot?.winner ?? null;
+  const timedOut = snapshot?.timedOut === true || terminalWinner === "deadline";
+  const aborted =
+    terminalWinner === "abort" || (terminalWinner === null && signal?.aborted === true);
 
   if (!cleanupConfirmed) {
     // A failed tree kill must stay unconfirmed, but still try to terminate the
