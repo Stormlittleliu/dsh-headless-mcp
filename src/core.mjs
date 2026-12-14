@@ -8,7 +8,7 @@ import { createProcessLifecycle } from "./run-lifecycle.mjs";
 import { writePtcProfilePatch } from "./ptc-profile.mjs";
 import { resolveWindowsShell } from "./windows-shell.mjs";
 
-export const VERSION = "0.2.5";
+export const VERSION = "0.2.6";
 
 const PROMPT_DIR = new URL("./prompts/", import.meta.url);
 const SCHEMA_PATH = new URL("./schemas/plan.schema.json", import.meta.url);

@@ -60,15 +60,15 @@ fixture by platform (`process.platform === "win32" ? "mock-dsh.cmd" : "mock-dsh.
 | # | Check | Threshold | On failure |
 |---|---|---|---|
 | 1 | Direct runtime dependencies | `dependencies` + `optionalDependencies` + `bundledDependencies` <= **2** | exit 1, lists the offending names |
-| 2 | Bridge unpacked size | all packed files except the 14 exact opt-in add-on paths <= **250 KiB** (256,000 B) | exit 1, prints bridge bytes and the full unpacked total |
-| 3 | Opt-in add-on unpacked size | exactly the 14 add-on paths, all required, <= **352 KiB** (360,448 B), additive to the bridge cap | exit 1, names a missing path or prints the add-on bytes |
+| 2 | Bridge unpacked size | all packed files except the 14 exact accounting-bucket paths <= **250 KiB** (256,000 B) | exit 1, prints bridge bytes and the full unpacked total |
+| 3 | Add-on accounting bucket unpacked size | exactly the 14 bucket paths, all required, <= **352 KiB** (360,448 B), additive to the bridge cap | exit 1, names a missing path or prints the add-on bytes |
 | 4 | Packed tarball size | <= **250 KiB** (256,000 B) | exit 1, prints measured bytes and KiB |
 | 5 | Largest packed file | <= **100 KiB** per file | exit 1, names the file |
 | 6 | Runtime blobs | no blob extensions (`.exe`, `.dll`, `.so`, `.dylib`, `.node`, `.wasm`, archives, installers, ...); files under `runtimes/` must be JSON | exit 1, names the packaged path |
 | 7 | Telemetry | no known telemetry/analytics hosts, SDK imports, credential env names, or emit-style calls in `src/` and `bin/` (including the add-on code) | exit 1, `path:line` with masked match |
 | 8 | Secrets | no literal API keys/tokens/private-key blocks, and no hardcoded credential assignments in `src/` and `bin/` (including the add-on code) | exit 1, `path:line` with masked value |
 
-The add-on set is an exact allowlist, one path each:
+The accounting bucket is an exact allowlist, one path each:
 
 1. `bin/mcp-execution.mjs`
 2. `src/allocation.mjs`
@@ -84,6 +84,12 @@ The add-on set is an exact allowlist, one path each:
 12. `src/ptc-advice.mjs`
 13. `src/project-tools.mjs`
 14. `src/default-supervision.mjs`
+
+The fourteen paths are a size-accounting bucket, not a list of optional runtime
+dependencies. Most are opt-in execution/workspace modules, but
+`src/default-supervision.mjs` is imported by the default `bin/mcp.mjs` bridge and
+itself imports `src/ptc-advice.mjs`, so both are default runtime dependencies.
+The bucket only decides which bytes are counted outside the 250 KiB bridge cap.
 
 The script prints the full real `unpackedSize` from npm, the bridge subtotal,
 the add-on subtotal, both headrooms, and the packed/largest-file numbers. The
@@ -113,7 +119,7 @@ comes from the same scorecard ("Bridge deps: direct runtime dependencies
 they catch an unnamed runtime artifact even when its extension is not in the
 blob list.
 
-The 352 KiB add-on budget is an additive allowance for the 0.2.5 opt-in
+The 352 KiB add-on budget is an additive accounting allowance for the 0.2.6
 `dsh-workspace` workspace/project tooling plus the 0.2.4 execution preview. It
 is the previous 288 KiB execution allowance plus an explicit 64 KiB for the five
 new modules (`bin/dsh-workspace.mjs`, `src/workspace-registry.mjs`,
@@ -150,7 +156,7 @@ in the measurements.
 
 Notes:
 
-- The package contains the bridge plus the fourteen opt-in add-on files:
+- The package contains the bridge plus the fourteen accounting-bucket files:
   JavaScript, Markdown, JSON schema, SVG assets and `runtimes/manifest.json`. No
   DSH runtime binaries are bundled; the runtime is resolved at execution time
   (local DSH or pinned npx bootstrap).
@@ -171,8 +177,8 @@ Enforced by the budget gate or by existing checks/tests:
 | No credentials or key literals in shipped source | Gate check 8 (`src/`, `bin/`, including add-on code) |
 | No runtime blobs in the npm package | Gate check 6; `runtimes/manifest.json` is data only |
 | Direct runtime dependency count stays <= 2 | Gate check 1 |
-| Bridge package stays under 250 KiB unpacked, excluding the 14 add-on paths | Gate check 2 |
-| Opt-in execution/workspace add-on is exactly 14 required, allowlisted files and stays under 352 KiB | Gate check 3; `scripts/check-runtime.mjs` |
+| Bridge package stays under 250 KiB unpacked, excluding the 14 accounting-bucket paths | Gate check 2 |
+| Add-on accounting bucket is exactly 14 required, allowlisted files and stays under 352 KiB | Gate check 3; `scripts/check-runtime.mjs` |
 | Whole package packed tarball stays under 250 KiB and no file exceeds 100 KiB | Gate checks 4-5 |
 | Task text is not stored in the ledger by default (SHA-256 hash + length only) | `src/ledger.mjs`; `test/core.test.mjs` ("ledger stores task hashes, not task text") |
 | Opt-in task previews are redacted (`sk-`, `ghp_` shapes) | `src/ledger.mjs` `taskHash`/preview path; `test/core.test.mjs` |
@@ -233,7 +239,7 @@ These are deliberate limits of this stage, not silent failures:
 - **Bridge unpacked size**: inspect the failing non-add-on files with
   `npm pack --dry-run --json`; trim generated docs, move dev-only material out
   of `files`, or delete stale assets. Do not raise the budget to hide drift.
-- **Add-on unpacked size**: the fourteen paths are fixed and all are required;
+- **Add-on unpacked size**: the fourteen accounting-bucket paths are fixed and all are required;
   reduce the add-on code/docs or revisit the 352 KiB allowance through the
   review in "Budget provenance". Removing a required path is not a size fix:
   the gate fails when any of the fourteen is missing.

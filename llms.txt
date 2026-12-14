@@ -41,9 +41,8 @@ provide the key. Set `DSH_HEADLESS_PROFILE` to use a non-default profile.
 
 ## Tools
 
-- `dsh_execute` - run one task; optional `session_id`.
-- `dsh_run_plan` - validate/execute a plan, optionally run its acceptance command.
-- `dsh_scout` - read-only reconnaissance; returns a bounded `CONTEXT.md`.
+- `dsh_execute` - run one task or plan; `scout: true` (task only) gives read-only
+  context; plan mode defaults to `strict`; optional `session_id`.
 - `dsh_sessions` - list persisted headless sessions.
 - `dsh_transcript` - read what the executor did.
 - `dsh_usage` - query the local usage ledger.
@@ -51,6 +50,9 @@ provide the key. Set `DSH_HEADLESS_PROFILE` to use a non-default profile.
 - `dsh_models` - list the active profile default/configured models (stock headless: deepseek-flash).
 - `dsh_runtime` - report the backend or bootstrap the pinned DSH runtime.
 - `dsh_doctor` - check environment.
+
+Acceptance is not automatic: the general `dsh_execute` bridge takes no top-level
+`verify` argument; run the plan's acceptance commands separately.
 
 ## Plugin ecosystems
 
@@ -76,7 +78,7 @@ provide the key. Set `DSH_HEADLESS_PROFILE` to use a non-default profile.
 ```bash
 npx -y --package=dsh-headless-mcp dsh-headless runtime status
 npx -y --package=dsh-headless-mcp dsh-headless execute --task "fix the failing test" --cwd . --permission workspace-write
-npx -y --package=dsh-headless-mcp dsh-headless run-plan --plan-file plan.json --cwd . --verify "npm test"
+npx -y --package=dsh-headless-mcp dsh-headless run-plan --plan-file plan.json --cwd . --mode strict
 npx -y --package=dsh-headless-mcp dsh-headless usage summary
 ```
 

@@ -121,15 +121,15 @@ npm run integrations:check
 `DSH_LEGACY_TOOLS=1` 可重新暴露。新客户端请使用 `dsh_execute` 传 plan 或
 `scout: true`。
 
-## 执行指南（本地源码）
+## 执行指南（owner 配置）
 
-本地下一版源码（不是已发布的 `dsh-headless-mcp@0.2.5` npm 包）增加可信 owner
-面：`dsh_workspace`、`dsh_task`、`dsh_job`、`dsh_program`，并支持用
+`dsh-headless-mcp@0.2.6` 已包含可信 owner 面：`dsh_workspace`、`dsh_task`、
+`dsh_job`、`dsh_program`，并支持用
 `node bin/dsh-workspace.mjs --config <绝对路径> put <绝对项目JSON>` 热注册项目。
-它由六字段 `DSH_EXECUTION_CONFIG` 启用。配置、固定验收、限制、隔离区，以及
-未配置时的 `dsh_execute` 路径见
-[docs/execution-preview.md](docs/execution-preview.md)。npm 0.2.5 的执行预览是
-另一套旧实现。
+它通过六字段 `DSH_EXECUTION_CONFIG` 选择性启用。未配置时 `bin/mcp.mjs` 仍是通用
+`dsh_execute` bridge，默认受监督（`supervise:false` 使用直接执行）。旧工具名需
+`DSH_LEGACY_TOOLS=1`。配置、固定验收、限制和隔离区见
+[docs/execution-preview.md](docs/execution-preview.md)。
 
 ## Plan → execute → verify
 

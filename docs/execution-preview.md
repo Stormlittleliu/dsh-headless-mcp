@@ -1,7 +1,6 @@
-# Execution owner guide (local source)
+# Execution owner guide
 
-**Source only.** Next source tree, not published `dsh-headless-mcp@0.2.5`;
-one owner, one config/state tree.
+**Released in `dsh-headless-mcp@0.2.6`.** One owner, one config/state tree.
 
 ## Base config
 

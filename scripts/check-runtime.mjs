@@ -63,7 +63,7 @@ for (const file of legacyFiles) {
   assert.ok(existsSync(path.join(root, file)), `${file} must exist on disk`);
 }
 
-// Opt-in 0.2.5 workspace/project add-on: the new bin, its modules, and the
+// Opt-in 0.2.6 workspace/project add-on: the new bin, its modules, and the
 // preview document. All fourteen must be explicitly allowlisted and present on
 // disk.
 const executionFiles = [

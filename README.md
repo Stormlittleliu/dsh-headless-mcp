@@ -100,7 +100,7 @@ Install the extension from `integrations/vscode`:
 ```powershell
 cd integrations/vscode
 npx --yes @vscode/vsce package --no-dependencies
-code --install-extension dsh-headless-mcp-0.2.5.vsix
+code --install-extension dsh-headless-mcp-0.2.6.vsix
 ```
 
 It registers the `dsh-headless` MCP server with VS Code's MCP provider API and adds
@@ -163,16 +163,16 @@ plan or `scout: true`.
 Tool descriptions include the phrases a planner searches for: *delegate implementation
 to DeepSeek*, *planner needs an executor*, *headless DSH*.
 
-## Execution guide (local source)
+## Execution guide (owner-configured)
 
-The local next source tree — not the published `dsh-headless-mcp@0.2.5` npm
-package — adds a trusted-owner surface: `dsh_workspace`, `dsh_task`, `dsh_job`,
-and `dsh_program`, plus hot project registration with
-`node bin/dsh-workspace.mjs --config <abs> put <abs-project.json>`. It is enabled
-by a six-field `DSH_EXECUTION_CONFIG`. Setup, fixed verification, limits, quarantine,
-and the unconfigured `dsh_execute` path are in
-[docs/execution-preview.md](docs/execution-preview.md). The npm 0.2.5 execution
-preview is separate and older.
+`dsh-headless-mcp@0.2.6` ships the trusted-owner surface: `dsh_workspace`,
+`dsh_task`, `dsh_job`, and `dsh_program`, plus hot project registration with
+`node bin/dsh-workspace.mjs --config <abs> put <abs-project.json>`. It is opt-in
+through a six-field `DSH_EXECUTION_CONFIG`. Without it, `bin/mcp.mjs` keeps the
+general `dsh_execute` bridge, which supervises by default (`supervise:false`
+uses the direct runner). Legacy names require `DSH_LEGACY_TOOLS=1`. Setup,
+fixed verification, limits, and quarantine are in
+[docs/execution-preview.md](docs/execution-preview.md).
 
 ## Plan -> execute -> verify
 

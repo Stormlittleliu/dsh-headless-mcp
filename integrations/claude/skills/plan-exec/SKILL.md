@@ -13,9 +13,8 @@ the task yourself while this skill is active.
 
 Names may be prefixed with `mcp__dsh_headless__` depending on the client:
 
-- `dsh_scout` — read-only reconnaissance; returns a bounded context pack.
-- `dsh_run_plan` — validate and execute a structured plan; optionally runs acceptance.
-- `dsh_execute` — execute one self-contained task; `session_id` continues a session.
+- `dsh_execute` — run one task or plan; `scout: true` (task only) is read-only and
+  `mode: "strict"` is the plan default; `session_id` continues a session.
 - `dsh_sessions` — list persisted headless sessions.
 - `dsh_transcript` — read reasoning/tool calls/results after a run.
 - `dsh_usage` — see which agents used DSH and what it cost.
@@ -29,22 +28,24 @@ Names may be prefixed with `mcp__dsh_headless__` depending on the client:
 2. If an executor tool returns `needs_api_key: true`, call `dsh_auth` and ask the
    user to provide `DEEPSEEK_API_KEY` or add `refs.DEEPSEEK_API_KEY` to
    `~/.dsh/.credentials.yaml`. Never invent or hardcode a key.
-3. If `dsh_execute`/`dsh_scout` reports a missing DSH CLI, call `dsh_runtime` with
+3. If `dsh_execute` reports a missing DSH CLI, call `dsh_runtime` with
    `action: "bootstrap"` once, then retry.
-4. For a large or unfamiliar repository, call `dsh_scout` with the task and absolute
-   `cwd`. Use the returned context pack instead of reading the whole repository.
-3. Inspect only what the plan needs. Stay read-only.
-4. Produce a plan object with `goal`, ordered `steps` (each with a concrete `action`
-   and exact workspace-relative `files`), `acceptance` commands, and `risks`.
-   Leave no design decision to the executor.
-5. Call `dsh_run_plan` with the plan, absolute `cwd`, `mode: "strict"`, and `verify`
-   set to the acceptance command. For one isolated step, `dsh_execute` is fine.
-6. Read the returned `report`, `verify`, `usage`, and `runDir`. Then run the acceptance
-   command yourself and inspect the diff. The executor's self-report is not proof.
-7. If acceptance fails, call `dsh_transcript` with the returned `sessionId` to see the
+4. For a large or unfamiliar repository, call `dsh_execute` with `task`,
+   `scout: true`, and absolute `cwd`. Use the returned context pack instead of
+   reading the whole repository.
+5. Inspect only what the plan needs. Stay read-only. Produce a plan object with
+   `goal`, ordered `steps` (each with a concrete `action` and exact
+   workspace-relative `files`), `acceptance` commands, and `risks`. Leave no
+   design decision to the executor.
+6. Call `dsh_execute` with the plan, absolute `cwd`, and `mode: "strict"`. For one
+   isolated task, call `dsh_execute` with `task` and `cwd` instead.
+7. Read the returned `report`, `usage`, and `runDir`. Acceptance is not automatic:
+   `dsh_execute` takes no top-level `verify` argument, so run the acceptance
+   commands yourself and inspect the diff. The executor's self-report is not proof.
+8. If acceptance fails, call `dsh_transcript` with the returned `sessionId` to see the
    executor's tool calls, adjust the plan minimally, and call again. Do not take over
    editing unless the executor fails twice on the same step or the user asks.
-8. Report files changed, acceptance results, deviations, and residual risk.
+9. Report files changed, acceptance results, deviations, and residual risk.
 
 ## Constraints
 

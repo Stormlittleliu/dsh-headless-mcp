@@ -27,7 +27,7 @@ extension starts the pinned npm runtime on first use.
 ```powershell
 cd integrations/vscode
 npx --yes @vscode/vsce package --no-dependencies
-code --install-extension dsh-headless-mcp-0.2.5.vsix
+code --install-extension dsh-headless-mcp-0.2.6.vsix
 ```
 
 Or, while developing, open this folder in VS Code and press **F5** to launch an
@@ -44,8 +44,10 @@ Command Palette (`Ctrl+Shift+P`):
 
 For Copilot Chat, open Agent mode and enable the `dsh-headless` MCP server. The
 extension registers it automatically after activation. The tools are the same as
-the other faces: `dsh_execute`, `dsh_run_plan`, `dsh_scout`, `dsh_sessions`,
-`dsh_transcript`, `dsh_usage`, `dsh_runtime`, `dsh_doctor`.
+the other faces: `dsh_execute`, `dsh_sessions`, `dsh_transcript`, `dsh_usage`,
+`dsh_auth`, `dsh_models`, `dsh_runtime`, `dsh_doctor`. Use `dsh_execute` with
+`scout: true` for task context or `mode: "strict"` for plans; acceptance is
+verified separately, not by the bridge.
 
 If your VS Code build does not offer the MCP provider API, copy `mcp.json` into
 `.vscode/mcp.json` in the workspace and start the server from there.

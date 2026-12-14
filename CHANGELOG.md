@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.6 - 2026-12-14
+
+- Published the owner-configured execution surface: compact `dsh_workspace`,
+  `dsh_task`, `dsh_job`, `dsh_program`; hot project registration with
+  `node bin/dsh-workspace.mjs --config <abs> put <abs-project.json>`; and
+  `dsh_execute` supervised by default.
+- Migration: legacy `dsh_run_plan`/`dsh_scout` and pre-compact execution names now
+  require `DSH_LEGACY_TOOLS=1`; owner projects stay opt-in via
+  `DSH_EXECUTION_CONFIG`.
+
 ## 0.2.5 - 2026-12-13
 
 - Fixed PTC path handling for Windows short paths and macOS temporary-directory aliases.
