@@ -2,7 +2,8 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 import path from "node:path";
-import { VERSION, doctor, runHeadless, runPlan, scout } from "./core.mjs";
+import { VERSION, doctor, runPlan, scout } from "./core.mjs";
+import { bounded, runBridge, summarizeResult } from "./default-supervision.mjs";
 import { authStatus } from "./auth.mjs";
 import { listModels } from "./models.mjs";
 import { bootstrapRuntime, runtimeStatus } from "./runtime.mjs";
@@ -22,19 +23,17 @@ const desktop = desktopConfig(process.env);
 delete process.env.DSH_DESKTOP_TOKEN;
 
 const log = (...args) => console.error("[dsh-headless-mcp]", ...args);
+const legacyTools = process.env.DSH_LEGACY_TOOLS === "1";
 
 const server = new McpServer(
   { name: "dsh-headless-mcp", version: VERSION },
   {
     instructions:
-      "Use this server when a planner or agent needs a DeepSeek executor without a DSH desktop/web host. " +
-      "Call dsh_execute to delegate one self-contained coding task, dsh_run_plan to execute a structured plan and its acceptance command, " +
-      "and dsh_scout to gather a bounded repository context pack before planning. " +
-      "dsh_sessions and dsh_transcript inspect what the executor did; dsh_usage reports how different agents have used DSH. " +
-      "If no local dsh CLI exists, dsh_runtime bootstrap can fetch the pinned DSH runtime through npm. " +
-      "This package never bundles a model provider key: DSH can use DeepSeek or another configured provider. " +
-      "If dsh_execute/dsh_run_plan/dsh_scout reports needs_api_key, call dsh_auth and ask the user to provide the provider key, then retry. " +
-      "Call dsh_models to see the active profile's default model (stock headless defaults to deepseek-flash) and configured models.",
+      "Use this server to delegate work to a DeepSeek Harness executor without a desktop host. " +
+      "dsh_execute runs exactly one task or plan, optionally scout=true for read-only context, and supervises by default. " +
+      "Inspect results with dsh_sessions/dsh_transcript and usage with dsh_usage. " +
+      "If a tool reports needs_api_key, call dsh_auth, ask the user for the provider key, then retry. " +
+      "dsh_runtime can bootstrap DSH; dsh_models shows the active profile's models.",
   },
 );
 
@@ -53,12 +52,6 @@ const timeoutSchema = z
   .max(7200)
   .optional()
   .describe("Wall-clock limit in seconds. Defaults to 1800. The command is terminated at the limit.");
-
-function bounded(value, limit = 12000) {
-  return value.length > limit
-    ? `${value.slice(0, limit - 2000)}\n\n...[truncated ${value.length - limit + 2000} chars; see runDir logs]...\n\n${value.slice(-2000)}`
-    : value;
-}
 
 function asText(payload) {
   return { content: [{ type: "text", text: JSON.stringify(payload, null, 2) }] };
@@ -105,150 +98,144 @@ function record({ tool, task, cwd, permission, result, plan, verify, extra }) {
   }
 }
 
-function summarizeResult(result) {
-  return {
-    ok: result.ok,
-    exitCode: result.exitCode,
-    timedOut: result.timedOut ?? false,
-    reason: result.reason ?? null,
-    wallSeconds: result.wallSeconds,
-    sessionId: result.sessionId ?? null,
-    permission: result.permission ?? null,
-    usage: result.usage ?? null,
-    tools: result.tools ?? null,
-    report: bounded(result.text ?? "", 12000),
-    runDir: result.runDir,
-    runId: result.runId,
-    logs: result.logs ?? null,
-    stderrTail: result.stderrTail ? bounded(result.stderrTail, 2000) : null,
-  };
-}
-
-server.registerTool(
-  "dsh_execute",
-  {
-    title: "Delegate a coding task to a DeepSeek executor",
-    description:
-      "Run one self-contained task in a headless DeepSeek Harness session and return its final report. Use when a planner or another agent needs a DeepSeek executor for implementation, investigation, or a single plan step. The executor can read and write files and run commands in cwd; it does not see the caller's conversation.",
-    inputSchema: {
-      task: z.string().min(1).describe("The complete task or plan step, including every constraint the executor needs."),
-      cwd: cwdSchema,
-      permission: permissionSchema,
-      session_id: z.string().optional().describe("Continue an existing DSH executor session instead of starting a fresh one."),
-      timeout_sec: timeoutSchema,
-    },
-  },
-  async ({ task, cwd, permission, session_id, timeout_sec }) => {
-    const target = cwd ? path.resolve(cwd) : process.cwd();
-    try {
-      const result = await runHeadless({
-        task,
-        cwd: target,
-        permission: permission ?? "workspace-write",
-        sessionId: session_id,
-        timeoutSec: timeout_sec ?? 1800,
-        label: "mcp:execute",
-      });
-      record({ tool: "dsh_execute", task, cwd: target, permission: permission ?? "workspace-write", result });
-      return asText(summarizeResult(result));
-    } catch (error) {
-      record({ tool: "dsh_execute", task, cwd: target, permission: permission ?? "workspace-write", result: null, extra: { error: error.message } });
-      return asError(error);
-    }
-  },
-);
-
 const stepSchema = z.object({
   id: z.number().int().optional(),
   title: z.string(),
   action: z.string(),
   files: z.array(z.string()).optional(),
 });
+const planSchema = z.object({
+  goal: z.string(),
+  steps: z.array(stepSchema).min(1),
+  acceptance: z.array(z.string()).min(1),
+  risks: z.array(z.string()).optional(),
+});
 
 server.registerTool(
-  "dsh_run_plan",
+  "dsh_execute",
   {
-    title: "Execute a structured plan with DeepSeek",
+    title: "Delegate a task or plan to a DeepSeek executor",
     description:
-      "Validate a planner's plan, hand it to a headless DeepSeek Harness session as the authoritative instruction, and optionally run the plan's acceptance command afterwards. Prefer this over dsh_execute when the plan already exists.",
+      "Run exactly one task or plan in a headless DeepSeek Harness session. Supervises by default; supervise:false uses the direct runner. scout=true or mode=scout gathers read-only context for a task. PTC is explicit opt-in; advice is advisory only.",
     inputSchema: {
-      plan: z
-        .object({
-          goal: z.string(),
-          steps: z.array(stepSchema).min(1),
-          acceptance: z.array(z.string()).min(1),
-          risks: z.array(z.string()).optional(),
-        })
-        .describe("The planner's plan. Steps must be concrete and executable without re-planning."),
+      task: z.string().min(1).optional().describe("One complete task, with every constraint the executor needs."),
+      plan: planSchema.optional().describe("A validated plan; use task or plan, never both."),
+      scout: z.boolean().optional().describe("Read-only context gathering for task."),
+      mode: z.enum(["strict", "adaptive", "scout"]).optional().describe("Plan mode, or scout for a task. Defaults to strict."),
       cwd: cwdSchema,
       permission: permissionSchema,
-      mode: z
-        .enum(["strict", "adaptive"])
-        .optional()
-        .describe("strict follows the plan exactly; adaptive allows minimal implementation corrections. Defaults to strict."),
-      verify: z.string().optional().describe("Acceptance command to run after execution; its exit code is reported."),
+      session_id: z.string().optional().describe("Continue an existing DSH session."),
+      ptc: z.boolean().optional().describe("Explicitly enable native PTC; never switched automatically."),
+      supervise: z.boolean().optional().describe("Defaults to true; false uses the original direct runner."),
       timeout_sec: timeoutSchema,
     },
   },
-  async ({ plan, cwd, permission, mode, verify, timeout_sec }) => {
+  async ({ task, plan, scout: scoutMode, mode, cwd, permission, session_id, ptc, supervise, timeout_sec }, extra) => {
     const target = cwd ? path.resolve(cwd) : process.cwd();
     try {
-      const result = await runPlan({
+      const bridge = await runBridge({
+        task,
         plan,
+        scout: scoutMode,
+        mode,
         cwd: target,
-        permission: permission ?? "workspace-write",
-        mode: mode ?? "strict",
-        verify,
-        timeoutSec: timeout_sec ?? 1800,
+        permission,
+        sessionId: session_id,
+        timeoutSec: timeout_sec,
+        ptc,
+        supervise: supervise !== false,
+        signal: extra?.signal,
       });
-      record({
-        tool: "dsh_run_plan",
-        task: plan.goal,
-        cwd: target,
-        permission: permission ?? "workspace-write",
-        result,
-        plan,
-        verify: result.verify,
-      });
-      return asText({ ...summarizeResult(result), plan: result.plan, verify: result.verify });
+      record({ ...bridge.ledger, result: bridge.result });
+      return asText(bridge.response);
     } catch (error) {
-      record({ tool: "dsh_run_plan", task: plan?.goal, cwd: target, permission: permission ?? "workspace-write", result: null, plan, extra: { error: error.message } });
+      record({
+        tool: "dsh_execute",
+        task: task ?? plan?.goal,
+        cwd: target,
+        permission: scoutMode || mode === "scout" ? "read-only" : (permission ?? "workspace-write"),
+        result: null,
+        extra: { error: error.message },
+      });
       return asError(error);
     }
   },
 );
 
-server.registerTool(
-  "dsh_scout",
-  {
-    title: "Gather bounded repository context for a planner",
-    description:
-      "Run a read-only DeepSeek Harness session that inspects the workspace and returns a compact context pack: repository shape, relevant files, interfaces, tests, constraints, and open questions. Use it before planning so the planner does not read the whole repository.",
-    inputSchema: {
-      task: z.string().min(1).describe("The task the planner will make a plan for."),
-      cwd: cwdSchema,
-      timeout_sec: timeoutSchema,
+if (legacyTools) {
+  server.registerTool(
+    "dsh_run_plan",
+    {
+      title: "Execute a structured plan with DeepSeek (legacy)",
+      description: "Validate and run a plan, optionally with an explicit shell verify command.",
+      inputSchema: {
+        plan: planSchema.describe("The planner's plan."),
+        cwd: cwdSchema,
+        permission: permissionSchema,
+        mode: z.enum(["strict", "adaptive"]).optional().describe("Defaults to strict."),
+        verify: z.string().optional().describe("Acceptance command to run after execution."),
+        timeout_sec: timeoutSchema,
+      },
     },
-  },
-  async ({ task, cwd, timeout_sec }) => {
-    const target = cwd ? path.resolve(cwd) : process.cwd();
-    try {
-      const result = await scout({ task, cwd: target, timeoutSec: timeout_sec ?? 900 });
-      record({ tool: "dsh_scout", task, cwd: target, permission: "read-only", result });
-      return asText({
-        ok: result.ok,
-        wallSeconds: result.wallSeconds,
-        sessionId: result.sessionId,
-        runId: result.runId,
-        runDir: result.runDir,
-        context: bounded(result.context ?? "", 28000),
-      });
-    } catch (error) {
-      record({ tool: "dsh_scout", task, cwd: target, permission: "read-only", result: null, extra: { error: error.message } });
-      return asError(error);
-    }
-  },
-);
+    async ({ plan, cwd, permission, mode, verify, timeout_sec }) => {
+      const target = cwd ? path.resolve(cwd) : process.cwd();
+      try {
+        const result = await runPlan({
+          plan,
+          cwd: target,
+          permission: permission ?? "workspace-write",
+          mode: mode ?? "strict",
+          verify,
+          timeoutSec: timeout_sec ?? 1800,
+        });
+        record({
+          tool: "dsh_run_plan",
+          task: plan.goal,
+          cwd: target,
+          permission: permission ?? "workspace-write",
+          result,
+          plan,
+          verify: result.verify,
+        });
+        return asText({ ...summarizeResult(result), plan: result.plan, verify: result.verify });
+      } catch (error) {
+        record({ tool: "dsh_run_plan", task: plan?.goal, cwd: target, permission: permission ?? "workspace-write", result: null, plan, extra: { error: error.message } });
+        return asError(error);
+      }
+    },
+  );
+
+  server.registerTool(
+    "dsh_scout",
+    {
+      title: "Gather bounded repository context (legacy)",
+      description: "Read-only reconnaissance that returns a bounded context pack.",
+      inputSchema: {
+        task: z.string().min(1).describe("The task the planner will make a plan for."),
+        cwd: cwdSchema,
+        timeout_sec: timeoutSchema,
+      },
+    },
+    async ({ task, cwd, timeout_sec }) => {
+      const target = cwd ? path.resolve(cwd) : process.cwd();
+      try {
+        const result = await scout({ task, cwd: target, timeoutSec: timeout_sec ?? 900 });
+        record({ tool: "dsh_scout", task, cwd: target, permission: "read-only", result });
+        return asText({
+          ok: result.ok,
+          wallSeconds: result.wallSeconds,
+          sessionId: result.sessionId,
+          runId: result.runId,
+          runDir: result.runDir,
+          context: bounded(result.context ?? "", 28000),
+        });
+      } catch (error) {
+        record({ tool: "dsh_scout", task, cwd: target, permission: "read-only", result: null, extra: { error: error.message } });
+        return asError(error);
+      }
+    },
+  );
+}
 
 server.registerTool(
   "dsh_sessions",

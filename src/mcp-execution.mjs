@@ -1,10 +1,6 @@
 /**
- * Private execution MCP surface.
- *
- * This server is deliberately separate from the default `dsh-headless-mcp`
- * bridge. It exposes only owner-configured roots and fixed verification
- * commands, and it never accepts a shell command, session override, or raw
- * script from the caller.
+ * Private execution MCP surface: owner-configured roots and fixed verification
+ * commands only; no caller-supplied shell command, session override, or script.
  */
 import { randomUUID } from "node:crypto";
 import {
@@ -27,13 +23,15 @@ import { verifyFixed } from "./execution-config.mjs";
 import { createSupervisor } from "./supervisor.mjs";
 import { createBatchScheduler } from "./batch.mjs";
 import { allocateTask } from "./allocation.mjs";
+import { loadRegistry } from "./workspace-registry.mjs";
+import { projectTools, createProjectHandler } from "./project-tools.mjs";
+import { advisePtc } from "./ptc-advice.mjs";
 
 const MAX_TASK_CHARS = 100000;
 const MAX_TIMEOUT_SEC = 86400;
 const DEFAULT_TIMEOUT_SEC = 1800;
 const MAX_BATCH_ITEMS = 8;
 const MAX_PROGRAM_OPERATIONS = 16;
-const MAX_PROGRAM_RECEIPT_BYTES = 32768;
 const PROGRAM_TIMEOUT_MS = 3000;
 const JUDGE_TIMEOUT_MS = 60000;
 const PROGRAM_WORKER_URL = new URL("./execution-program-worker.mjs", import.meta.url);
@@ -79,7 +77,11 @@ const TOOLS = Object.freeze([
       properties: {
         root: { type: "string", description: "A configured root name, never a path." },
         task: { type: "string", minLength: 1, maxLength: MAX_TASK_CHARS },
-        verifyId: { type: "string", minLength: 1, description: "Configured verification command id." },
+        verifyId: {
+          type: "string",
+          minLength: 1,
+          description: "Configured verification command id.",
+        },
         timeoutSec: TIMEOUT_SCHEMA,
         permission: PERMISSION_SCHEMA,
       },
@@ -157,7 +159,11 @@ const TOOLS = Object.freeze([
       type: "object",
       additionalProperties: false,
       properties: {
-        root: { type: "string", minLength: 1, description: "A configured root name, never a path." },
+        root: {
+          type: "string",
+          minLength: 1,
+          description: "A configured root name, never a path.",
+        },
         operations: {
           type: "array",
           minItems: 1,
@@ -189,7 +195,10 @@ const TOOLS = Object.freeze([
       type: "object",
       additionalProperties: false,
       properties: {
-        request: { type: "object", description: "Allocation request (command, task, graph, or decision)." },
+        request: {
+          type: "object",
+          description: "Allocation request (command, task, graph, or decision).",
+        },
       },
       required: ["request"],
     },
@@ -213,20 +222,8 @@ function isObject(value) {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
-function nonEmptyString(value) {
-  return typeof value === "string" && value.trim().length > 0;
-}
-
 function absoluteString(value) {
   return typeof value === "string" && path.isAbsolute(value);
-}
-
-function cloneJson(value) {
-  try {
-    return JSON.parse(JSON.stringify(value));
-  } catch {
-    return null;
-  }
 }
 
 function boundedText(value, max = 500) {
@@ -254,138 +251,109 @@ const jobIdSchema = z.string().min(1).max(128).regex(/^[A-Za-z0-9][A-Za-z0-9._:-
 });
 const rootNameSchema = z.string().min(1).max(1024);
 
-const startInputSchema = z
-  .object({
-    root: rootNameSchema,
-    task: taskSchema,
-    verifyId: z.string().min(1).max(128),
-    timeoutSec: timeoutSchema.optional(),
-    permission: permissionSchema.optional(),
-  })
-  .strict();
-
+const startInputSchema = z.object({
+  root: rootNameSchema,
+  task: taskSchema,
+  verifyId: z.string().min(1).max(128),
+  timeoutSec: timeoutSchema.optional(),
+  permission: permissionSchema.optional(),
+}).strict();
 const jobInputSchema = z.object({ jobId: jobIdSchema }).strict();
-
-const resumeInputSchema = z
-  .object({
-    jobId: jobIdSchema,
-    action: z.enum(["verify", "restart", "continue", "cancel"]),
-    task: taskSchema.optional(),
-  })
-  .strict();
-
-const batchItemSchema = z
-  .object({
-    id: z.string().min(1).max(128),
-    root: rootNameSchema,
-    task: taskSchema,
-    timeoutSec: timeoutSchema.optional(),
-    permission: permissionSchema.optional(),
-  })
-  .strict();
-
-const batchInputSchema = z
-  .object({
-    items: z.array(batchItemSchema).min(1).max(MAX_BATCH_ITEMS),
-  })
-  .strict();
+const resumeInputSchema = z.object({
+  jobId: jobIdSchema,
+  action: z.enum(["verify", "restart", "continue", "cancel"]),
+  task: taskSchema.optional(),
+}).strict();
+const batchItemSchema = z.object({
+  id: z.string().min(1).max(128),
+  root: rootNameSchema,
+  task: taskSchema,
+  timeoutSec: timeoutSchema.optional(),
+  permission: permissionSchema.optional(),
+}).strict();
+const batchInputSchema = z.object({
+  items: z.array(batchItemSchema).min(1).max(MAX_BATCH_ITEMS),
+}).strict();
 
 const programPathValueSchema = z.union([
   z.string().min(1),
   z.array(z.string().min(1)).min(1).max(32),
 ]);
 
-const programOperationSchema = z
-  .object({
-    op: z.string().min(1).optional(),
-    type: z.string().min(1).optional(),
-    kind: z.string().min(1).optional(),
-    action: z.string().min(1).optional(),
-    path: programPathValueSchema.optional(),
-    paths: programPathValueSchema.optional(),
-    file: programPathValueSchema.optional(),
-    filename: programPathValueSchema.optional(),
-    files: programPathValueSchema.optional(),
-    dir: programPathValueSchema.optional(),
-    root: programPathValueSchema.optional(),
-    target: programPathValueSchema.optional(),
-    query: z.string().min(1).max(1024).optional(),
-    pattern: z.string().min(1).max(1024).optional(),
-    needle: z.string().min(1).max(1024).optional(),
-    text: z.string().min(1).max(1024).optional(),
-    caseSensitive: z.boolean().optional(),
-    ignoreCase: z.boolean().optional(),
-    maxMatches: z.number().int().min(1).optional(),
-    maxBytes: z.number().int().min(1).optional(),
-  })
-  .strict()
-  .superRefine((operation, context) => {
-    const kindFields = [operation.op, operation.type, operation.kind, operation.action].filter(
-      (value) => value !== undefined,
-    );
-    if (kindFields.length !== 1) {
-      context.addIssue({
-        code: "custom",
-        message: "every operation must declare exactly one of op/type/kind/action",
-      });
-      return;
-    }
-    const normalized = normalizeKind(kindFields[0]);
-    if (normalized === null) {
-      context.addIssue({
-        code: "custom",
-        message: "unsupported operation kind",
-      });
-      return;
-    }
-    // Command/raw aliases deliberately reach the handler so they fail with a
-    // stable UNSUPPORTED_OPERATION code instead of a generic schema error.
-    if (normalized !== "read" && normalized !== "search") return;
-
-    if (normalized === "read") {
-      const paths = READ_ALIASES.filter((key) => operation[key] !== undefined);
-      if (paths.length !== 1) {
-        context.addIssue({ code: "custom", message: "read requires exactly one path" });
-      }
-      if (
-        SEARCH_PATH_ALIASES.some(
-          (key) => key !== "path" && key !== "file" && operation[key] !== undefined,
-        ) ||
-        SEARCH_QUERY_ALIASES.some((key) => operation[key] !== undefined) ||
-        operation.caseSensitive !== undefined ||
-        operation.ignoreCase !== undefined ||
-        operation.maxMatches !== undefined
-      ) {
-        context.addIssue({
-          code: "custom",
-          message: "read operations must not declare search-only fields",
-        });
-      }
-      return;
-    }
-
-    const paths = SEARCH_PATH_ALIASES.filter((key) => operation[key] !== undefined);
+const programOperationSchema = z.object({
+  op: z.string().min(1).optional(),
+  type: z.string().min(1).optional(),
+  kind: z.string().min(1).optional(),
+  action: z.string().min(1).optional(),
+  path: programPathValueSchema.optional(),
+  paths: programPathValueSchema.optional(),
+  file: programPathValueSchema.optional(),
+  filename: programPathValueSchema.optional(),
+  files: programPathValueSchema.optional(),
+  dir: programPathValueSchema.optional(),
+  root: programPathValueSchema.optional(),
+  target: programPathValueSchema.optional(),
+  query: z.string().min(1).max(1024).optional(),
+  pattern: z.string().min(1).max(1024).optional(),
+  needle: z.string().min(1).max(1024).optional(),
+  text: z.string().min(1).max(1024).optional(),
+  caseSensitive: z.boolean().optional(),
+  ignoreCase: z.boolean().optional(),
+  maxMatches: z.number().int().min(1).optional(),
+  maxBytes: z.number().int().min(1).optional(),
+}).strict().superRefine((operation, context) => {
+  const kindFields = [operation.op, operation.type, operation.kind, operation.action].filter(
+    (value) => value !== undefined,
+  );
+  if (kindFields.length !== 1) {
+    context.addIssue({
+      code: "custom",
+      message: "every operation must declare exactly one of op/type/kind/action",
+    });
+    return;
+  }
+  const normalized = normalizeKind(kindFields[0]);
+  if (normalized === null) {
+    context.addIssue({ code: "custom", message: "unsupported operation kind" });
+    return;
+  }
+  if (normalized !== "read" && normalized !== "search") return;
+  if (normalized === "read") {
+    const paths = READ_ALIASES.filter((key) => operation[key] !== undefined);
     if (paths.length !== 1) {
-      context.addIssue({ code: "custom", message: "search requires exactly one path source" });
+      context.addIssue({ code: "custom", message: "read requires exactly one path" });
     }
-    const queries = SEARCH_QUERY_ALIASES.filter((key) => operation[key] !== undefined);
-    if (queries.length !== 1) {
-      context.addIssue({ code: "custom", message: "search requires exactly one query" });
+    if (
+      SEARCH_PATH_ALIASES.some(
+        (key) => key !== "path" && key !== "file" && operation[key] !== undefined,
+      ) ||
+      SEARCH_QUERY_ALIASES.some((key) => operation[key] !== undefined) ||
+      operation.caseSensitive !== undefined ||
+      operation.ignoreCase !== undefined ||
+      operation.maxMatches !== undefined
+    ) {
+      context.addIssue({
+        code: "custom",
+        message: "read operations must not declare search-only fields",
+      });
     }
-  });
+    return;
+  }
+  const paths = SEARCH_PATH_ALIASES.filter((key) => operation[key] !== undefined);
+  if (paths.length !== 1) {
+    context.addIssue({ code: "custom", message: "search requires exactly one path source" });
+  }
+  const queries = SEARCH_QUERY_ALIASES.filter((key) => operation[key] !== undefined);
+  if (queries.length !== 1) {
+    context.addIssue({ code: "custom", message: "search requires exactly one query" });
+  }
+});
 
-const programInputSchema = z
-  .object({
-    root: rootNameSchema,
-    operations: z.array(programOperationSchema).min(1).max(MAX_PROGRAM_OPERATIONS),
-  })
-  .strict();
-
-const allocateInputSchema = z
-  .object({
-    request: z.unknown(),
-  })
-  .strict();
+const programInputSchema = z.object({
+  root: rootNameSchema,
+  operations: z.array(programOperationSchema).min(1).max(MAX_PROGRAM_OPERATIONS),
+}).strict();
+const allocateInputSchema = z.object({ request: z.unknown() }).strict();
 
 function parseInput(schema, args, label) {
   const result = schema.safeParse(args ?? {});
@@ -396,24 +364,21 @@ function parseInput(schema, args, label) {
 }
 
 function normalizeConfig(config) {
-  if (!isObject(config)) {
-    throw new TypeError("A prepared execution config is required.");
-  }
+  if (!isObject(config)) throw new TypeError("A prepared execution config is required.");
   if (!absoluteString(config.stateDir) || !absoluteString(config.cli)) {
     throw new TypeError("The execution config requires absolute stateDir and cli paths.");
   }
   if (!isObject(config.roots) || !isObject(config.commands)) {
     throw new TypeError("The execution config requires roots and commands objects.");
   }
-
   const roots = Object.create(null);
   for (const key of Object.keys(config.roots)) {
-    if (typeof config.roots[key] !== "string" || !path.isAbsolute(config.roots[key])) {
+    const value = config.roots[key];
+    if (typeof value !== "string" || !path.isAbsolute(value)) {
       throw new TypeError(`Configured root ${JSON.stringify(key)} must be an absolute path.`);
     }
-    roots[key] = config.roots[key];
+    roots[key] = value;
   }
-
   const commands = Object.create(null);
   for (const key of Object.keys(config.commands)) {
     const descriptor = config.commands[key];
@@ -428,7 +393,6 @@ function normalizeConfig(config) {
     }
     commands[key] = { file: descriptor.file, args: [...descriptor.args] };
   }
-
   return {
     stateDir: path.resolve(config.stateDir),
     cli: path.resolve(config.cli),
@@ -451,17 +415,12 @@ function rootFor(config, value) {
 
 function isExactConfiguredRoot(config, cwd) {
   if (typeof cwd !== "string" || !cwd) return false;
-  let real;
   try {
-    real = realpathSync.native(cwd);
+    const real = realpathSync.native(cwd);
+    return Object.values(config.roots).some((root) => sameCanonicalPath(root, real));
   } catch {
     return false;
   }
-  for (const root of Object.values(config.roots)) {
-    if (real === root) return true;
-    if (process.platform === "win32" && real.toLowerCase() === root.toLowerCase()) return true;
-  }
-  return false;
 }
 
 function verifyIdFor(config, value) {
@@ -477,6 +436,121 @@ function verifyIdFor(config, value) {
 function hasConfiguredVerification(config, verification) {
   const commandId = verification?.command;
   return typeof commandId === "string" && commandId.length > 0 && Object.hasOwn(config.commands, commandId);
+}
+
+function canonicalPathOrNull(value) {
+  if (typeof value !== "string" || !value) return null;
+  try {
+    return realpathSync.native(value);
+  } catch {
+    return null;
+  }
+}
+
+function sameCanonicalPath(left, right) {
+  return Boolean(
+    typeof left === "string" &&
+      typeof right === "string" &&
+      left &&
+      right &&
+      (left === right ||
+        (process.platform === "win32" && left.toLowerCase() === right.toLowerCase())),
+  );
+}
+
+function rootInfoFor(config, value) {
+  if (typeof value !== "string" || !Object.hasOwn(config.roots, value)) return null;
+  return { name: value, path: config.roots[value] };
+}
+
+function projectForRoot(registry, rootName, rootPath) {
+  const projects = Array.isArray(registry?.projects) ? registry.projects : [];
+  return (
+    projects.find(
+      (project) =>
+        isObject(project) &&
+        (project.id === rootName ||
+          (typeof project.root === "string" && sameCanonicalPath(project.root, rootPath))),
+    ) ?? null
+  );
+}
+
+function validateCompactVerification(registry, config, descriptor, cwd) {
+  const invalid = (summary) => ({ ok: false, summary });
+  if (!isObject(descriptor)) return invalid("The compact verification descriptor is invalid.");
+  if (
+    typeof descriptor.revision !== "string" ||
+    !registry ||
+    typeof registry.revision !== "string" ||
+    descriptor.revision !== registry.revision
+  ) {
+    return invalid(
+      "The owner registry changed after this job was registered; verification did not start.",
+    );
+  }
+  if (typeof descriptor.root !== "string" || !descriptor.root) {
+    return invalid("The compact verification root is invalid.");
+  }
+  const info = rootInfoFor(config, descriptor.root);
+  if (!info || info.name !== descriptor.root) {
+    return invalid(
+      "The verification root is no longer an exact configured root; verification did not start.",
+    );
+  }
+  const realCwd = canonicalPathOrNull(cwd);
+  if (!realCwd || !sameCanonicalPath(info.path, realCwd)) {
+    return invalid(
+      "The verification working directory no longer matches the registered root; verification did not start.",
+    );
+  }
+  const commandId = descriptor.command;
+  if (typeof commandId !== "string" || !commandId || !Object.hasOwn(config.commands, commandId)) {
+    return invalid("The verification command is no longer configured; verification did not start.");
+  }
+  const project = projectForRoot(registry, info.name, info.path);
+  if (project && !Object.values(isObject(project.checks) ? project.checks : {}).includes(commandId)) {
+    return invalid(
+      "The verification command is no longer bound to this root; verification did not start.",
+    );
+  }
+  return { ok: true, summary: null, rootName: info.name, rootPath: info.path };
+}
+
+function compactVerificationBlocked(summary) {
+  return { ok: false, exitCode: null, summary, cleanupConfirmed: true };
+}
+
+function zeroUsage() {
+  return { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, totalTokens: 0 };
+}
+
+function runFailure({
+  exitCode = null,
+  aborted = false,
+  cleanupConfirmed = false,
+  reportReceived = false,
+  error = "",
+} = {}) {
+  return {
+    ok: false,
+    exitCode,
+    timedOut: false,
+    aborted,
+    reason: "error",
+    sessionId: null,
+    sessionObserved: false,
+    text: "",
+    usage: zeroUsage(),
+    tools: null,
+    wallSeconds: 0,
+    cleanupConfirmed,
+    reportReceived,
+    error: boundedText(error, 300),
+  };
+}
+
+function compactPrelaunchRunFailure(message) {
+  return runFailure({ exitCode: 1, cleanupConfirmed: true, reportReceived: true, error: message });
 }
 
 function normalizeProgramOperation(operation) {
@@ -529,52 +603,8 @@ function normalizeProgramInput(config, input) {
   return { root, operations };
 }
 
-function sanitizeResult(result) {
-  if (!isObject(result)) return null;
-  return {
-    ok: result.ok,
-    exitCode: result.exitCode,
-    timedOut: result.timedOut,
-    aborted: result.aborted,
-    reason: result.reason,
-    sessionId: result.sessionId,
-    permission: result.permission,
-    usage: result.usage,
-    tools: result.tools,
-    wallSeconds: result.wallSeconds,
-    runId: result.runId,
-    runDir: result.runDir,
-    cleanupConfirmed: result.cleanupConfirmed,
-    reportReceived: result.reportReceived,
-  };
-}
-
 function sanitizeReceipt(receipt) {
   if (!isObject(receipt)) return receipt;
-  const projectedResult = sanitizeResult(receipt.result);
-  // The batch scheduler contract allows either a bounded result projection or
-  // null. When it deliberately omits the raw payload, preserve a truthful
-  // scalar projection so callers can still tell whether the item succeeded.
-  const result =
-    projectedResult ??
-    (receipt.ok === true
-      ? {
-          ok: true,
-          exitCode: null,
-          timedOut: receipt.timedOut === true,
-          aborted: false,
-          reason: null,
-          sessionId: null,
-          permission: null,
-          usage: receipt.usage,
-          tools: null,
-          wallSeconds: null,
-          runId: receipt.runId ?? null,
-          runDir: null,
-          cleanupConfirmed: receipt.cleanupConfirmed === true,
-          reportReceived: null,
-        }
-      : null);
   return {
     id: receipt.id,
     status: receipt.status,
@@ -591,7 +621,25 @@ function sanitizeReceipt(receipt) {
     cleanupConfirmed: receipt.cleanupConfirmed,
     quarantined: receipt.quarantined,
     error: receipt.error,
-    result,
+    result:
+      receipt.ok === true
+        ? {
+            ok: true,
+            exitCode: null,
+            timedOut: receipt.timedOut === true,
+            aborted: false,
+            reason: null,
+            sessionId: null,
+            permission: null,
+            usage: receipt.usage,
+            tools: null,
+            wallSeconds: null,
+            runId: receipt.runId ?? null,
+            runDir: null,
+            cleanupConfirmed: receipt.cleanupConfirmed === true,
+            reportReceived: null,
+          }
+        : null,
   };
 }
 
@@ -628,27 +676,39 @@ function isClearlyPrelaunchRunFailure(error) {
 
 function batchRunnerFailure(error) {
   const prelaunch = isClearlyPrelaunchRunFailure(error);
-  return {
-    ok: false,
-    exitCode: null,
-    timedOut: false,
+  return runFailure({
     aborted: prelaunch && error?.name === "AbortError",
-    reason: "error",
-    sessionId: null,
-    sessionObserved: false,
-    text: "",
-    usage: {
-      inputTokens: 0,
-      outputTokens: 0,
-      cacheReadTokens: 0,
-      cacheWriteTokens: 0,
-      totalTokens: 0,
-    },
-    tools: null,
-    wallSeconds: 0,
     cleanupConfirmed: prelaunch,
-    reportReceived: false,
-    error: boundedText(error instanceof Error ? error.message : error, 300),
+    error: error instanceof Error ? error.message : error,
+  });
+}
+
+function toolCount(value) {
+  return Number.isSafeInteger(value) && value >= 0 ? value : 0;
+}
+
+function withNextSessionAdvice(snapshot) {
+  const tools = snapshot?.lastRun?.tools;
+  if (snapshot?.state !== "succeeded" || snapshot.request?.ptc === true || !isObject(tools)) {
+    return snapshot;
+  }
+  const independentReads = toolCount(tools.read);
+  const searches = toolCount(tools.grep) + toolCount(tools.search);
+  if (independentReads + searches < 2) return snapshot;
+  const permission =
+    snapshot.request?.permission === "read-only" ? "read-only" : "workspace-write";
+  return {
+    ...snapshot,
+    nextSessionAdvice: advisePtc({
+      task: "",
+      permission,
+      signals: {
+        independentReads,
+        searches,
+        repeatedCalls: independentReads + searches,
+        dependentWrites: toolCount(tools.write) + toolCount(tools.edit) > 0,
+      },
+    }),
   };
 }
 
@@ -978,44 +1038,132 @@ function failure(error) {
 }
 
 /**
- * Serve the private execution surface over stdio. Callers reach exactly the
- * seven declared tools; there is no legacy bridge tool, desktop tool, session
- * override, raw command input, or shell construction on this surface.
- *
+ * Serve the private execution surface over stdio.
  * @param {object} config canonical config returned by prepareExecution()
  * @param {{transport?: object} | object} [options] optional transport for tests
- * @returns {Promise<import("@modelcontextprotocol/sdk/server/index.js").Server>}
  */
 export async function serveExecution(config, options = {}) {
   const prepared = normalizeConfig(config);
+  const configPath =
+    isObject(options) && typeof options.configPath === "string" && options.configPath.length > 0
+      ? options.configPath
+      : null;
+  // A programmatic serveExecution() without a captured config path stays on
+  // the legacy surface. The configured bin entry passes both values.
+  const compactEnabled = Boolean(configPath) && options.compact !== false;
   const jobsDir = path.join(prepared.stateDir, "jobs");
   const runsDir = path.join(prepared.stateDir, "runs");
   mkdirSync(prepared.stateDir, { recursive: true, mode: 0o700 });
   mkdirSync(jobsDir, { recursive: true, mode: 0o700 });
   mkdirSync(runsDir, { recursive: true, mode: 0o700 });
 
+  function getRegistry() {
+    if (!compactEnabled) {
+      throw fail("LEGACY_SURFACE", "The owner registry is not available on the legacy surface.");
+    }
+    const registry = loadRegistry(configPath, prepared);
+    if (
+      !isObject(registry) ||
+      typeof registry.revision !== "string" ||
+      !isObject(registry.config)
+    ) {
+      throw fail("REGISTRY_INVALID", "The owner registry is unavailable.");
+    }
+    return registry;
+  }
+
+  function loadedRegistry() {
+    const registry = getRegistry();
+    return { registry, config: normalizeConfig(registry.config) };
+  }
+
+  function requireCompactRevision(internalOptions) {
+    const loaded = loadedRegistry();
+    if (
+      typeof internalOptions?.revision !== "string" ||
+      internalOptions.revision !== loaded.registry.revision
+    ) {
+      throw fail(
+        "STALE_REGISTRY",
+        "The owner registry changed after this request was prepared; nothing was started.",
+      );
+    }
+    return loaded;
+  }
+
   const supervisor = createSupervisor({
     jobsDir,
     verify: async (request) => {
+      if (!compactEnabled) {
+        try {
+          return await verifyFixed(request, prepared);
+        } catch {
+          return verificationUncertain();
+        }
+      }
+      let loaded;
       try {
-        return await verifyFixed(request, prepared);
+        loaded = loadedRegistry();
       } catch {
+        return compactVerificationBlocked(
+          "The owner registry is unavailable; verification did not start.",
+        );
+      }
+      const checked = validateCompactVerification(
+        loaded.registry,
+        loaded.config,
+        request?.verification,
+        request?.cwd,
+      );
+      if (!checked.ok) return compactVerificationBlocked(checked.summary);
+      try {
+        return await verifyFixed(request, loaded.config);
+      } catch {
+        // A verifier that threw after validation cannot prove cleanup.
         return verificationUncertain();
       }
     },
     runTask: async (args) => {
-      if (!isExactConfiguredRoot(prepared, args?.cwd)) {
-        const error = new Error(
-          "The supervised working directory is no longer an exact configured root.",
+      const { verification, ...runArgs } = args ?? {};
+      if (!compactEnabled) {
+        if (!isExactConfiguredRoot(prepared, runArgs.cwd)) {
+          const error = new Error(
+            "The supervised working directory is no longer an exact configured root.",
+          );
+          error.code = "STALE_SUPERVISED_ROOT";
+          throw error;
+        }
+        return runResultWithLifecycleFields(
+          await runHeadless({
+            ...runArgs,
+            dshCli: prepared.cli,
+            ptc: runArgs.ptc === true,
+            runsDir,
+            label: "mcp:execution",
+          }),
         );
-        error.code = "STALE_SUPERVISED_ROOT";
-        throw error;
+      }
+
+      let loaded;
+      try {
+        loaded = loadedRegistry();
+        const checked = validateCompactVerification(
+          loaded.registry,
+          loaded.config,
+          verification,
+          runArgs.cwd,
+        );
+        if (!checked.ok) return compactPrelaunchRunFailure(checked.summary);
+      } catch {
+        return compactPrelaunchRunFailure(
+          "The owner registry is unavailable; the run did not start.",
+        );
       }
       return runResultWithLifecycleFields(
         await runHeadless({
-          ...args,
-          dshCli: prepared.cli,
-          ptc: prepared.ptc,
+          ...runArgs,
+          dshCli: loaded.config.cli,
+          ptc: runArgs.ptc === true,
           runsDir,
           label: "mcp:execution",
         }),
@@ -1031,6 +1179,7 @@ export async function serveExecution(config, options = {}) {
   let pendingSupervisorStarts = 0;
   let closed = false;
   let shutdownPromise = null;
+  let compactBatchTail = Promise.resolve();
 
   const scheduler = createBatchScheduler({
     maxParallel: 2,
@@ -1051,6 +1200,37 @@ export async function serveExecution(config, options = {}) {
       }
     },
   });
+
+  // Compact batches are serialized so registry revisions cannot interleave.
+  async function runCompactBatchSerial(fn, signal, items) {
+    const prior = compactBatchTail;
+    let release;
+    const held = new Promise((resolve) => {
+      release = resolve;
+    });
+    compactBatchTail = prior.then(() => held, () => held);
+    let onAbort = null;
+    try {
+      if (signal?.aborted) {
+        throw fail("ABORTED", "The batch was cancelled before it could start.");
+      }
+      await Promise.race([
+        prior,
+        new Promise((_, reject) => {
+          onAbort = () =>
+            reject(fail("ABORTED", "The batch was cancelled while waiting to start."));
+          signal?.addEventListener("abort", onAbort, { once: true });
+        }),
+      ]);
+      assertWritesAllowed(items.some((item) => item.permission !== "read-only"));
+      const receipts = await fn();
+      noteBatchQuarantines(receipts, items);
+      return receipts;
+    } finally {
+      if (onAbort) signal?.removeEventListener("abort", onAbort);
+      release();
+    }
+  }
 
   function assertMode(mode) {
     if (closed) throw fail("SERVER_CLOSED", "The execution server is closed.");
@@ -1095,11 +1275,11 @@ export async function serveExecution(config, options = {}) {
     }
   }
 
-  function buildBatchItems(input) {
+  function buildBatchItems(input, config = prepared) {
     return input.items.map((item) => ({
       id: item.id.trim(),
       task: item.task,
-      cwd: rootFor(prepared, item.root),
+      cwd: rootFor(config, item.root),
       permission: item.permission ?? "read-only",
       timeoutSec: item.timeoutSec ?? DEFAULT_TIMEOUT_SEC,
     }));
@@ -1159,25 +1339,51 @@ export async function serveExecution(config, options = {}) {
     return shutdownPromise;
   }
 
-  async function handleTool(name, args, extra) {
+  async function handleTool(name, args, extra, internalOptions = {}) {
     const input = args ?? {};
     switch (name) {
       case "dsh_start": {
         const parsed = parseInput(startInputSchema, input, "dsh_start");
         assertMode("supervisor");
         const permission = parsed.permission ?? "read-only";
+        let rootInfo;
+        let descriptor;
+        let ptc = internalOptions.ptc ?? prepared.ptc;
+        let pauseBeforeVerify = false;
+        if (compactEnabled) {
+          const loaded = requireCompactRevision(internalOptions);
+          rootInfo = rootInfoFor(loaded.config, parsed.root);
+          if (!rootInfo) throw fail("UNKNOWN_ROOT", "root is not declared by the owner registry.");
+          const verifyId = verifyIdFor(loaded.config, parsed.verifyId);
+          const project = projectForRoot(loaded.registry, rootInfo.name, rootInfo.path);
+          if (
+            project &&
+            !Object.values(isObject(project.checks) ? project.checks : {}).includes(verifyId)
+          ) {
+            throw fail(
+              "UNKNOWN_VERIFICATION",
+              "verifyId is not bound to this project in the owner registry.",
+            );
+          }
+          descriptor = { command: verifyId, revision: loaded.registry.revision, root: rootInfo.name };
+          ptc = internalOptions.ptc ?? loaded.config.ptc;
+          pauseBeforeVerify = internalOptions.pauseBeforeVerify === true;
+        } else {
+          rootInfo = { name: parsed.root, path: rootFor(prepared, parsed.root) };
+          descriptor = { command: verifyIdFor(prepared, parsed.verifyId) };
+        }
         assertWritesAllowed(permission !== "read-only");
-        const cwd = rootFor(prepared, parsed.root);
-        const verifyId = verifyIdFor(prepared, parsed.verifyId);
         pendingSupervisorStarts += 1;
         try {
           const jobId = await supervisor.start({
             task: parsed.task,
-            cwd,
+            cwd: rootInfo.path,
             permission,
             timeoutSec: parsed.timeoutSec ?? DEFAULT_TIMEOUT_SEC,
-            verification: { command: verifyId },
+            verification: descriptor,
             maxRepairs: 1,
+            ptc,
+            pauseBeforeVerify,
           });
           gate.addJob(jobId);
           return { jobId };
@@ -1187,7 +1393,7 @@ export async function serveExecution(config, options = {}) {
       }
       case "dsh_status": {
         const parsed = parseInput(jobInputSchema, input, "dsh_status");
-        return supervisor.status(parsed.jobId);
+        return withNextSessionAdvice(supervisor.status(parsed.jobId));
       }
       case "dsh_cancel": {
         const parsed = parseInput(jobInputSchema, input, "dsh_cancel");
@@ -1201,26 +1407,39 @@ export async function serveExecution(config, options = {}) {
         const decision = { action: parsed.action };
         if (parsed.task !== undefined) decision.task = parsed.task;
         gate.addJob(parsed.jobId);
-
-        if (parsed.action === "cancel") {
-          return supervisor.resume(parsed.jobId, decision);
-        }
-
-        // Restart/continue/verify can start another supervised attempt. Treat it
-        // like dsh_start for cross-mode and write-safety purposes, and make the
-        // pending attempt visible to non-supervisor mode guards immediately.
+        if (parsed.action === "cancel") return supervisor.resume(parsed.jobId, decision);
         const current = supervisor.status(parsed.jobId);
-        if (!isExactConfiguredRoot(prepared, current.request?.cwd)) {
-          throw fail(
-            "RESUME_ROOT_REMOVED",
-            "The job working directory is no longer an exact configured root.",
+        if (compactEnabled) {
+          const loaded = loadedRegistry();
+          if (
+            typeof internalOptions.revision === "string" &&
+            internalOptions.revision !== loaded.registry.revision
+          ) {
+            throw fail(
+              "STALE_REGISTRY",
+              "The owner registry changed after this request was prepared; nothing was resumed.",
+            );
+          }
+          const checked = validateCompactVerification(
+            loaded.registry,
+            loaded.config,
+            current.request?.verification,
+            current.request?.cwd,
           );
-        }
-        if (!hasConfiguredVerification(prepared, current.request?.verification)) {
-          throw fail(
-            "RESUME_VERIFICATION_REMOVED",
-            "The job verification command is no longer configured.",
-          );
+          if (!checked.ok) throw fail("RESUME_VERIFICATION_STALE", checked.summary);
+        } else {
+          if (!isExactConfiguredRoot(prepared, current.request?.cwd)) {
+            throw fail(
+              "RESUME_ROOT_REMOVED",
+              "The job working directory is no longer an exact configured root.",
+            );
+          }
+          if (!hasConfiguredVerification(prepared, current.request?.verification)) {
+            throw fail(
+              "RESUME_VERIFICATION_REMOVED",
+              "The job verification command is no longer configured.",
+            );
+          }
         }
         assertMode("supervisor");
         assertWritesAllowed(current.request?.permission !== "read-only");
@@ -1234,21 +1453,89 @@ export async function serveExecution(config, options = {}) {
       case "dsh_batch": {
         const parsed = parseInput(batchInputSchema, input, "dsh_batch");
         assertMode("batch");
-        const items = buildBatchItems(parsed);
+        let items;
+        let batchScheduler = scheduler;
+        if (compactEnabled) {
+          const loaded = requireCompactRevision(internalOptions);
+          items = buildBatchItems(parsed, loaded.config);
+          const revision = loaded.registry.revision;
+          const ptc = internalOptions.ptc ?? loaded.config.ptc;
+          const snapshots = new Map(
+            parsed.items.map((entry, index) => {
+              const info = rootInfoFor(loaded.config, entry.root);
+              return [items[index].id, { revision, root: info?.name ?? null, ptc }];
+            }),
+          );
+          batchScheduler = createBatchScheduler({
+            maxParallel: 2,
+            execute: async (item, { signal }) => {
+              const snapshot = snapshots.get(item.id);
+              if (!snapshot?.root) {
+                throw fail(
+                  "STALE_REGISTRY",
+                  "The batch registration is unavailable; nothing was started.",
+                );
+              }
+              let now;
+              try {
+                now = loadedRegistry();
+              } catch {
+                throw fail(
+                  "STALE_REGISTRY",
+                  "The owner registry is unavailable; the batch item did not start.",
+                );
+              }
+              if (now.registry.revision !== snapshot.revision) {
+                throw fail(
+                  "STALE_REGISTRY",
+                  "The owner registry changed after this batch was registered; the item did not start.",
+                );
+              }
+              const info = rootInfoFor(now.config, snapshot.root);
+              if (!info || !sameCanonicalPath(info.path, item.cwd)) {
+                throw fail(
+                  "STALE_REGISTRY",
+                  "The batch root changed after registration; the item did not start.",
+                );
+              }
+              try {
+                return await runHeadless({
+                  ...item,
+                  signal,
+                  dshCli: now.config.cli,
+                  ptc: snapshot.ptc,
+                  runsDir,
+                  label: "mcp:execution:batch",
+                });
+              } catch (error) {
+                return batchRunnerFailure(error);
+              }
+            },
+          });
+        } else {
+          items = buildBatchItems(parsed);
+        }
         assertWritesAllowed(items.some((item) => item.permission !== "read-only"));
         const controller = new AbortController();
         const sdkCombined = combineWithShutdown(shutdownController.signal, extra?.signal);
         const combined = combineWithShutdown(sdkCombined.signal, controller.signal);
         const batchEntry = {
           controller,
-          roots: items
-            .filter((item) => item.permission !== "read-only")
-            .map((item) => item.cwd),
+          roots: items.filter((item) => item.permission !== "read-only").map((item) => item.cwd),
         };
         activeBatches.add(batchEntry);
         try {
-          const receipts = await scheduler.run(items, { signal: combined.signal });
-          noteBatchQuarantines(receipts, items);
+          let receipts;
+          if (compactEnabled) {
+            receipts = await runCompactBatchSerial(
+              () => batchScheduler.run(items, { signal: combined.signal }),
+              combined.signal,
+              items,
+            );
+          } else {
+            receipts = await batchScheduler.run(items, { signal: combined.signal });
+            noteBatchQuarantines(receipts, items);
+          }
           return { receipts: receipts.map(sanitizeReceipt) };
         } finally {
           combined.dispose();
@@ -1259,9 +1546,10 @@ export async function serveExecution(config, options = {}) {
       case "dsh_program": {
         const parsed = parseInput(programInputSchema, input, "dsh_program");
         assertMode("program");
-        // Normalize aliases for the worker, then reject any non-read/search
-        // operation again before loading the worker.
-        const program = normalizeProgramInput(prepared, parsed);
+        const program = normalizeProgramInput(
+          compactEnabled ? loadedRegistry().config : prepared,
+          parsed,
+        );
         const combined = combineWithShutdown(shutdownController.signal, extra?.signal);
         const handle = startProgramWorker(program.root, program.operations, combined.signal);
         activePrograms.add(handle);
@@ -1277,9 +1565,10 @@ export async function serveExecution(config, options = {}) {
         if (!isObject(parsed.request)) {
           throw fail("INVALID_INPUT", "request must be an allocation request object.");
         }
-        const optionsForAllocation = prepared.judge
+        const judgeConfig = compactEnabled ? loadedRegistry().config : prepared;
+        const optionsForAllocation = judgeConfig.judge
           ? {
-              judge: createJudge(prepared, runsDir, {
+              judge: createJudge(judgeConfig, runsDir, {
                 assertMode,
                 activeJudges,
                 shutdownSignal: shutdownController.signal,
@@ -1301,6 +1590,10 @@ export async function serveExecution(config, options = {}) {
     }
   }
 
+  const projectHandler = compactEnabled
+    ? createProjectHandler({ getRegistry, invoke: handleTool })
+    : null;
+
   const server = new Server(
     { name: "dsh-headless-mcp-execution", version: VERSION },
     {
@@ -1314,11 +1607,17 @@ export async function serveExecution(config, options = {}) {
     void shutdown();
   };
 
-  server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: TOOLS }));
+  server.setRequestHandler(ListToolsRequestSchema, async () => ({
+    tools: compactEnabled ? projectTools : TOOLS,
+  }));
   server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
     const name = request.params?.name;
     try {
-      const value = await handleTool(name, request.params?.arguments, extra);
+      // The compact surface is reachable only through the project handler; no
+      // legacy tool name bypasses its session/revision checks.
+      const value = compactEnabled
+        ? await projectHandler(name, request.params?.arguments, extra)
+        : await handleTool(name, request.params?.arguments, extra);
       return success(value);
     } catch (error) {
       return failure(error);

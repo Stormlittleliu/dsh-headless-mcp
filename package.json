@@ -35,12 +35,14 @@
   "bin": {
     "dsh-headless-mcp": "bin/mcp.mjs",
     "dsh-headless": "bin/cli.mjs",
-    "dsh-headless-execution": "bin/mcp-execution.mjs"
+    "dsh-headless-execution": "bin/mcp-execution.mjs",
+    "dsh-workspace": "bin/dsh-workspace.mjs"
   },
   "files": [
     "bin/cli.mjs",
     "bin/mcp.mjs",
     "bin/mcp-execution.mjs",
+    "bin/dsh-workspace.mjs",
     "src/auth.mjs",
     "src/cli.mjs",
     "src/core.mjs",
@@ -64,6 +66,10 @@
     "src/mcp-execution.mjs",
     "src/ptc.mjs",
     "src/supervisor.mjs",
+    "src/workspace-registry.mjs",
+    "src/ptc-advice.mjs",
+    "src/project-tools.mjs",
+    "src/default-supervision.mjs",
     "runtimes/",
     "skills/",
     "integrations/",
@@ -93,6 +99,7 @@
     "test": "node scripts/verify-source.mjs test",
     "execution:preview": "node bin/mcp-execution.mjs",
     "test:mcp": "node --test test/mcp.test.mjs",
+    "smoke:project": "node scripts/smoke-project.mjs",
     "pack:check": "npm pack --dry-run"
   },
   "dependencies": {

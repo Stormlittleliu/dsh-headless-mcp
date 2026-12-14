@@ -63,8 +63,9 @@ for (const file of legacyFiles) {
   assert.ok(existsSync(path.join(root, file)), `${file} must exist on disk`);
 }
 
-// Opt-in 0.2.4 execution add-on: the new bin, its modules, and the preview
-// document. All nine must be explicitly allowlisted and present on disk.
+// Opt-in 0.2.5 workspace/project add-on: the new bin, its modules, and the
+// preview document. All fourteen must be explicitly allowlisted and present on
+// disk.
 const executionFiles = [
   "bin/mcp-execution.mjs",
   "src/allocation.mjs",
@@ -75,12 +76,22 @@ const executionFiles = [
   "src/ptc.mjs",
   "src/supervisor.mjs",
   "docs/execution-preview.md",
+  "bin/dsh-workspace.mjs",
+  "src/workspace-registry.mjs",
+  "src/ptc-advice.mjs",
+  "src/project-tools.mjs",
+  "src/default-supervision.mjs",
 ];
 
 assert.equal(
   pkg.bin?.["dsh-headless-execution"],
   "bin/mcp-execution.mjs",
   'package.json bin must map dsh-headless-execution to bin/mcp-execution.mjs',
+);
+assert.equal(
+  pkg.bin?.["dsh-workspace"],
+  "bin/dsh-workspace.mjs",
+  'package.json bin must map dsh-workspace to bin/dsh-workspace.mjs',
 );
 
 for (const file of [...legacyFiles, ...executionFiles]) {
@@ -99,5 +110,5 @@ for (const file of pkg.files.filter((entry) => entry.startsWith("src/") || entry
 }
 
 console.log(
-  `runtime manifest ok: ${DSH_PACKAGE}@${DSH_VERSION} (${manifest.prebuilt.length} prebuilt); opt-in execution add-on: ${executionFiles.length} files`,
+  `runtime manifest ok: ${DSH_PACKAGE}@${DSH_VERSION} (${manifest.prebuilt.length} prebuilt); opt-in execution/workspace add-on: ${executionFiles.length} files`,
 );

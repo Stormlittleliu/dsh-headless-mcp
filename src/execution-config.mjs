@@ -92,7 +92,9 @@ function executionError(code, message) {
 }
 
 function isPlainObject(value) {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
 }
 
 function nonEmptyString(value) {
@@ -342,7 +344,7 @@ function normalizeRoots(value) {
   return roots;
 }
 
-function validateConfigDocument(document) {
+export function validateConfigDocument(document) {
   if (!isPlainObject(document)) {
     throw executionError("EXECUTION_CONFIG_INVALID", "the configuration must be a JSON object.");
   }
@@ -595,6 +597,42 @@ function applyIsolatedEnvironment(config) {
 }
 
 /**
+ * Read and validate an owner execution configuration without mutating the
+ * environment or initializing state.
+ *
+ * This is the pure read shared by the workspace CLI/registry. The same owner
+ * config-path checks used by prepareExecution() apply: the config path and its
+ * canonical alias must stay outside state and every configured root.
+ *
+ * @param {string} configPath absolute execution-config JSON path
+ * @returns {object} canonical execution configuration
+ */
+export function readExecutionConfig(configPath) {
+  const absolute = assertAbsolutePath(configPath, "configPath");
+  const realPath = canonicalExisting(absolute, "configPath", "file");
+  let size;
+  try {
+    size = statSync(realPath).size;
+  } catch {
+    throw executionError("EXECUTION_CONFIG_INVALID", "the configuration file cannot be inspected.");
+  }
+  if (size > MAX_CONFIG_BYTES) {
+    throw executionError("EXECUTION_CONFIG_INVALID", "the configuration file is too large.");
+  }
+
+  let document;
+  try {
+    document = JSON.parse(readFileSync(realPath, "utf8"));
+  } catch {
+    throw executionError("EXECUTION_CONFIG_INVALID", "the configuration file is not valid JSON.");
+  }
+
+  const config = validateConfigDocument(document);
+  assertConfigPathTrusted(realPath, absolute, config.stateDir, config.roots);
+  return config;
+}
+
+/**
  * Read and validate DSH_EXECUTION_CONFIG, install an isolated environment, and
  * return the canonical configuration.
  *
@@ -614,33 +652,9 @@ export function prepareExecution() {
     );
   }
 
-  const configPath = canonicalExisting(configuredPath, EXECUTION_CONFIG_ENV, "file");
-  let size;
-  try {
-    size = statSync(configPath).size;
-  } catch {
-    throw executionError("EXECUTION_CONFIG_INVALID", "the configuration file cannot be inspected.");
-  }
-  if (size > MAX_CONFIG_BYTES) {
-    throw executionError("EXECUTION_CONFIG_INVALID", "the configuration file is too large.");
-  }
-
-  let document;
-  try {
-    document = JSON.parse(readFileSync(configPath, "utf8"));
-  } catch {
-    throw executionError("EXECUTION_CONFIG_INVALID", "the configuration file is not valid JSON.");
-  }
-
-  const config = validateConfigDocument(document);
-  assertConfigPathTrusted(configPath, configuredPath, config.stateDir, config.roots);
-  for (const [name, root] of Object.entries(config.roots)) {
-    assertDisjoint(config.stateDir, "stateDir", root, `roots.${name}`);
-  }
-
+  const config = readExecutionConfig(configuredPath);
   initializeStateDir(config.stateDir);
   applyIsolatedEnvironment(config);
-
   return config;
 }
 

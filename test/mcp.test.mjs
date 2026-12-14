@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -9,6 +9,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { resolveWindowsShell } from "../src/windows-shell.mjs";
 import { desktopConfig, resultDesktop } from "../src/desktop-client.mjs";
+import { runSupervisedTask, summarizeResult, terminalOutcome } from "../src/default-supervision.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const server = path.join(here, "..", "bin", "mcp.mjs");
@@ -97,6 +98,20 @@ function desktopEnv(root, url, token) {
   });
 }
 
+function executeEnv(root, extra = {}) {
+  return {
+    ...process.env,
+    DSH_CLI: mockCli,
+    DEEPSEEK_API_KEY: "test-key",
+    DSH_HEADLESS_HOME: path.join(root, "home"),
+    DSH_HEADLESS_RUNS: path.join(root, "runs"),
+    DSH_HEADLESS_LEDGER: path.join(root, "ledger.jsonl"),
+    DSH_HEADLESS_TEST: "1",
+    DSH_LEGACY_TOOLS: "0",
+    ...extra,
+  };
+}
+
 test("MCP server lists tools, executes with mock DSH, writes the ledger, and reports usage", { timeout: 30000 }, async () => {
   const root = mkdtempSync(path.join(os.tmpdir(), "dsh-headless-mcp-test-"));
   const ledger = path.join(root, "ledger.jsonl");
@@ -108,6 +123,7 @@ test("MCP server lists tools, executes with mock DSH, writes the ledger, and rep
     DSH_HEADLESS_RUNS: path.join(root, "runs"),
     DSH_HEADLESS_LEDGER: ledger,
     DSH_HEADLESS_TEST: "1",
+    DSH_LEGACY_TOOLS: "1",
     MOCK_DSH_MODE: "tool",
   };
 
@@ -186,6 +202,417 @@ test("MCP server lists tools, executes with mock DSH, writes the ledger, and rep
   }
 });
 
+test("default SDK surface hides redundant legacy executor tools", { timeout: 30000 }, async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "dsh-headless-mcp-default-tools-"));
+  const client = await connectMcp(executeEnv(root), "default-surface");
+  try {
+    const { tools } = await client.listTools();
+    assert.deepEqual(
+      tools.map((tool) => tool.name).sort(),
+      [
+        "dsh_auth",
+        "dsh_doctor",
+        "dsh_execute",
+        "dsh_models",
+        "dsh_runtime",
+        "dsh_sessions",
+        "dsh_transcript",
+        "dsh_usage",
+      ],
+    );
+    const execute = tools.find((tool) => tool.name === "dsh_execute");
+    const properties = execute.inputSchema.properties;
+    for (const name of ["task", "plan", "scout", "mode", "supervise", "ptc", "session_id"]) {
+      assert.ok(properties[name], `dsh_execute must expose ${name}`);
+    }
+    assert.equal(properties.verify, undefined, "dsh_execute must not accept a shell verify command");
+  } finally {
+    await client.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("terminal outcome trusts the supervisor winner over a stale caller abort", () => {
+  const stale = new AbortController();
+  stale.abort();
+  // terminalOutcome has no signal input by design: a late caller abort cannot
+  // rewrite a supervisor success or timeout.
+  const completed = terminalOutcome({
+    status: { state: "succeeded" },
+    result: { ok: true, reason: null, timedOut: false, aborted: false },
+  });
+  assert.equal(stale.signal.aborted, true);
+  assert.equal(completed.ok, true);
+  assert.equal(completed.reason, null);
+  assert.equal(completed.timedOut, false);
+
+  const timedOut = terminalOutcome({
+    status: { state: "failed" },
+    result: { ok: false, reason: "timeout", timedOut: true, aborted: false },
+  });
+  assert.equal(timedOut.ok, false);
+  assert.equal(timedOut.reason, "timeout");
+  assert.equal(timedOut.timedOut, true);
+});
+
+test("timeout supervisor routes override runner aborts and missing results", () => {
+  const routes = [
+    {
+      label: "budget",
+      status: { state: "failed", ok: false, error: { code: "BUDGET_EXHAUSTED", message: "budget" } },
+    },
+    {
+      label: "quarantine",
+      status: {
+        state: "quarantined",
+        ok: false,
+        error: { code: "QUARANTINED", message: "cleanup" },
+        quarantine: { reason: "timeout-cleanup-unconfirmed", cleanupConfirmed: false },
+      },
+    },
+  ];
+  for (const { label, status } of routes) {
+    const runner = {
+      ok: false,
+      exitCode: 143,
+      reason: "aborted",
+      timedOut: false,
+      aborted: true,
+      text: "partial report",
+      cleanupConfirmed: false,
+      reportReceived: true,
+      runId: "run-1",
+      runDir: "/run-1",
+    };
+    const aborted = terminalOutcome({ status, result: runner });
+    assert.equal(aborted.ok, false, label);
+    assert.equal(aborted.reason, "timeout", label);
+    assert.equal(aborted.timedOut, true, label);
+    assert.equal(aborted.aborted, false, label);
+    assert.equal(aborted.text, "partial report", label);
+    assert.equal(aborted.reportReceived, true, label);
+    assert.equal(aborted.cleanupConfirmed, false, label);
+    assert.equal(aborted.runId, "run-1", label);
+
+    const missing = terminalOutcome({ status });
+    assert.equal(missing.ok, false, label);
+    assert.equal(missing.reason, "timeout", label);
+    assert.equal(missing.timedOut, true, label);
+    assert.equal(missing.aborted, false, label);
+  }
+
+  // A real cancel still reports the abort, and a late caller abort never
+  // rewrites a settled supervisor success.
+  const cancelled = terminalOutcome({
+    status: { state: "cancelled", error: { code: "CANCELLED" } },
+    result: { ok: false, reason: "aborted", timedOut: false, aborted: true, cleanupConfirmed: true },
+  });
+  assert.equal(cancelled.reason, "aborted");
+  assert.equal(cancelled.aborted, true);
+  assert.equal(cancelled.timedOut, false);
+
+  const lateAbort = terminalOutcome({
+    status: { state: "succeeded" },
+    result: { ok: true, reason: null, timedOut: false, aborted: true, text: "winner" },
+  });
+  assert.equal(lateAbort.ok, true);
+  assert.equal(lateAbort.reason, null);
+  assert.equal(lateAbort.timedOut, false);
+  assert.equal(lateAbort.text, "winner");
+
+  const summary = summarizeResult({ ok: false, timedOut: false, aborted: true, reason: "aborted" });
+  assert.equal(summary.aborted, true);
+  assert.equal(summary.timedOut, false);
+  assert.equal(summary.reason, "aborted");
+});
+
+test("a supervisor close failure quarantines without losing the completed report", { timeout: 30000 }, async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "dsh-headless-mcp-close-failure-"));
+  const workspace = path.join(root, "workspace");
+  mkdirSync(workspace);
+  const envNames = [
+    "DSH_CLI",
+    "DEEPSEEK_API_KEY",
+    "DSH_HEADLESS_HOME",
+    "DSH_HEADLESS_RUNS",
+    "DSH_HEADLESS_LEDGER",
+    "DSH_HEADLESS_TEST",
+    "MOCK_DSH_MODE",
+  ];
+  const saved = Object.fromEntries(envNames.map((name) => [name, process.env[name]]));
+  Object.assign(process.env, {
+    DSH_CLI: mockCli,
+    DEEPSEEK_API_KEY: "test-key",
+    DSH_HEADLESS_HOME: path.join(root, "home"),
+    DSH_HEADLESS_RUNS: path.join(root, "runs"),
+    DSH_HEADLESS_LEDGER: path.join(root, "ledger.jsonl"),
+    DSH_HEADLESS_TEST: "1",
+    MOCK_DSH_MODE: "ok",
+  });
+  let closeCalls = 0;
+  try {
+    const result = await runSupervisedTask({
+      task: "close failure task",
+      cwd: workspace,
+      permission: "read-only",
+      timeoutSec: 30,
+      supervisorFactory: ({ runTask }) => {
+        let status = null;
+        return {
+          start: async (request) => {
+            const run = await runTask({
+              task: request.task,
+              cwd: request.cwd,
+              permission: request.permission,
+              timeoutSec: request.timeoutSec,
+              ptc: request.ptc === true,
+              onRunStart: () => {},
+            });
+            status = {
+              state: "succeeded",
+              attempts: 1,
+              lastRun: { cleanupConfirmed: run.cleanupConfirmed },
+            };
+            return "job-close-failure";
+          },
+          status: () => status,
+          cancel: async () => {},
+          close: async () => {
+            closeCalls += 1;
+            throw new Error("deterministic close failure");
+          },
+        };
+      },
+    });
+
+    assert.equal(closeCalls, 1);
+    assert.equal(result.ok, false);
+    assert.equal(result.cleanupConfirmed, false);
+    assert.equal(result.reportReceived, true);
+    assert.equal(result.exitCode, 0);
+    assert.equal(result.timedOut, false);
+    assert.equal(result.reason, "completed");
+    assert.match(result.text, /MOCK-OK: close failure task/);
+    assert.ok(result.runId);
+    assert.ok(existsSync(result.runDir));
+    assert.equal(result.quarantined, true);
+    assert.equal(result.quarantine.reason, "cleanup-unconfirmed");
+    assert.equal(result.quarantine.cleanupConfirmed, false);
+    assert.equal(typeof result.quarantine.detail, "string");
+    assert.equal(result.supervision.state, "succeeded");
+    assert.equal(result.supervision.attempts, 1);
+    assert.equal(result.supervision.verified, false);
+    assert.equal(result.supervision.cleanupConfirmed, false);
+    assert.equal(result.supervision.quarantined, true);
+    const record = JSON.parse(
+      readFileSync(path.join(result.quarantine.jobsDir, "quarantine.json"), "utf8"),
+    );
+    assert.equal(record.cleanupConfirmed, false);
+    assert.equal(record.quarantined, true);
+    assert.equal(record.reason, "cleanup-unconfirmed");
+
+    await assert.rejects(
+      runSupervisedTask({ task: "blocked retry", cwd: workspace, permission: "read-only" }),
+      (error) => error.code === "WORKSPACE_BUSY",
+    );
+  } finally {
+    for (const name of envNames) {
+      if (saved[name] === undefined) delete process.env[name];
+      else process.env[name] = saved[name];
+    }
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("default dsh_execute supervises and supervise:false uses the direct runner", { timeout: 60000 }, async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "dsh-headless-mcp-default-run-"));
+  const client = await connectMcp(executeEnv(root), "default-run");
+  try {
+    const supervised = parse(
+      await client.callTool({
+        name: "dsh_execute",
+        arguments: { task: "supervised task", cwd: here, permission: "read-only", timeout_sec: 30 },
+      }),
+    );
+    assert.equal(supervised.ok, true);
+    assert.match(supervised.report, /MOCK-OK: supervised task/);
+    assert.equal(supervised.supervision.verified, false);
+    assert.equal(supervised.supervision.state, "succeeded");
+    assert.equal(supervised.supervision.attempts, 1);
+    assert.equal(typeof supervised.supervision.jobId, "string");
+    assert.ok(supervised.supervision.jobId.length > 0);
+    assert.equal(supervised.advice.mode, "native");
+    assert.equal(supervised.advice.decision, "default");
+    assert.ok(supervised.runId);
+    assert.ok(existsSync(supervised.runDir));
+
+    const direct = parse(
+      await client.callTool({
+        name: "dsh_execute",
+        arguments: {
+          task: "direct task",
+          cwd: here,
+          permission: "read-only",
+          timeout_sec: 30,
+          supervise: false,
+        },
+      }),
+    );
+    assert.equal(direct.ok, true);
+    assert.match(direct.report, /MOCK-OK: direct task/);
+    assert.equal(direct.supervision, undefined);
+    assert.ok(direct.runId);
+    assert.equal(direct.advice.mode, "native");
+
+    const rows = readFileSync(path.join(root, "ledger.jsonl"), "utf8").trim().split(/\r?\n/).map(JSON.parse);
+    assert.equal(rows.length, 2);
+    assert.deepEqual(rows.map((row) => row.tool), ["dsh_execute", "dsh_execute"]);
+    assert.equal(rows[0].supervision.verified, false);
+    assert.equal(rows[1].supervision, undefined);
+  } finally {
+    await client.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("supervised and direct runs share overlapping workspace exclusion in both directions", { timeout: 60000 }, async () => {
+  const cases = [
+    { label: "supervised holds", holder: {}, contender: { supervise: false } },
+    { label: "direct holds", holder: { supervise: false }, contender: {} },
+  ];
+  for (const { label, holder, contender } of cases) {
+    const root = mkdtempSync(path.join(os.tmpdir(), "dsh-headless-mcp-cross-mode-"));
+    const client = await connectMcp(
+      { ...executeEnv(root), MOCK_DSH_MODE: "hold-before-final", MOCK_DSH_FINAL_DELAY_MS: "4000" },
+      "cross-mode",
+    );
+    try {
+      const base = { task: "cross-mode hold", cwd: here, permission: "read-only", timeout_sec: 30 };
+      const heldPromise = client.callTool({ name: "dsh_execute", arguments: { ...base, ...holder } });
+      heldPromise.catch(() => {});
+      const blocked = parse(
+        await client.callTool({
+          name: "dsh_execute",
+          arguments: { ...base, ...contender, task: "blocked nested scope", cwd: path.join(here, "fixtures") },
+        }),
+      );
+      assert.equal(blocked.code, "WORKSPACE_BUSY", label);
+      const held = parse(await heldPromise);
+      assert.equal(held.ok, true, label);
+      if (holder.supervise === false) assert.equal(held.supervision, undefined, label);
+      else assert.equal(held.supervision.state, "succeeded", label);
+    } finally {
+      await client.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+});
+
+test("default dsh_execute folds plan and read-only scout under supervision", { timeout: 60000 }, async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "dsh-headless-mcp-default-patterns-"));
+  const client = await connectMcp(executeEnv(root), "default-patterns");
+  try {
+    const plan = {
+      goal: "folded plan goal",
+      steps: [{ id: 1, title: "inert step", action: "do nothing" }],
+      acceptance: ["inert"],
+    };
+    const planned = parse(
+      await client.callTool({
+        name: "dsh_execute",
+        arguments: { plan, cwd: here, permission: "read-only", timeout_sec: 30 },
+      }),
+    );
+    assert.equal(planned.ok, true);
+    assert.match(planned.report, /MOCK-OK/);
+    const planPrompt = readFileSync(path.join(planned.runDir, "prompt.txt"), "utf8");
+    assert.match(planPrompt, /folded plan goal/);
+    assert.deepEqual(planned.plan, { goal: "folded plan goal", steps: 1 });
+    assert.equal(planned.verify, null);
+    assert.equal(planned.supervision.state, "succeeded");
+    assert.equal(planned.supervision.verified, false);
+
+    const scouted = parse(
+      await client.callTool({
+        name: "dsh_execute",
+        arguments: { task: "scout folded task", scout: true, cwd: here, timeout_sec: 30 },
+      }),
+    );
+    assert.equal(scouted.ok, true);
+    assert.match(scouted.context, /MOCK-OK/);
+    const scoutPrompt = readFileSync(path.join(scouted.runDir, "prompt.txt"), "utf8");
+    assert.match(scoutPrompt, /scout folded task/);
+    assert.equal(scouted.supervision.verified, false);
+    assert.ok(scouted.runId);
+
+    const rows = readFileSync(path.join(root, "ledger.jsonl"), "utf8").trim().split(/\r?\n/).map(JSON.parse);
+    assert.equal(rows.length, 2);
+    assert.equal(rows[0].plan.goal, "folded plan goal");
+    assert.equal(rows[0].verify, null);
+    assert.equal(rows[1].permission, "read-only");
+  } finally {
+    await client.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("PTC advice never auto-switches and a supplied session cannot switch PTC", { timeout: 60000 }, async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "dsh-headless-mcp-ptc-advice-"));
+  const client = await connectMcp(executeEnv(root), "ptc-advice");
+  try {
+    const advised = parse(
+      await client.callTool({
+        name: "dsh_execute",
+        arguments: {
+          task: "read all files and search all matches in many modules",
+          cwd: here,
+          permission: "read-only",
+          timeout_sec: 30,
+        },
+      }),
+    );
+    assert.equal(advised.ok, true);
+    assert.equal(advised.advice.mode, "native");
+    assert.equal(advised.advice.recommended, true);
+    assert.equal(advised.advice.decision, "suggest");
+    assert.equal(existsSync(path.join(advised.runDir, "ptc-profile.patch.yml")), false);
+
+    const explicit = parse(
+      await client.callTool({
+        name: "dsh_execute",
+        arguments: {
+          task: "explicit ptc task",
+          ptc: true,
+          cwd: here,
+          permission: "read-only",
+          timeout_sec: 30,
+        },
+      }),
+    );
+    assert.equal(explicit.ok, true);
+    assert.match(explicit.report, /MOCK-OK: explicit ptc task/);
+    assert.equal(explicit.advice.mode, "ptc");
+    assert.equal(existsSync(path.join(explicit.runDir, "ptc-profile.patch.yml")), true);
+
+    const forbidden = await client.callTool({
+      name: "dsh_execute",
+      arguments: {
+        task: "must not switch a session",
+        session_id: "session-existing",
+        ptc: true,
+        cwd: here,
+        permission: "read-only",
+        timeout_sec: 30,
+      },
+    });
+    assert.equal(forbidden.isError, true);
+    assert.equal(parse(forbidden).code, "PTC_SESSION_SWITCH_FORBIDDEN");
+  } finally {
+    await client.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("missing API key is reported explicitly to the agent", { timeout: 30000 }, async () => {
   const root = mkdtempSync(path.join(os.tmpdir(), "dsh-headless-mcp-noauth-"));
   const env = {
@@ -230,6 +657,24 @@ test("missing API key is reported explicitly to the agent", { timeout: 30000 }, 
     assert.equal(payload.code, "MISSING_API_KEY");
     assert.equal(payload.needs_api_key, true);
     assert.match(payload.next_action, /dsh_auth/);
+
+    // Setting up credentials is a pre-launch failure: the failed call must not
+    // leave the workspace scope reserved for the retry.
+    const retried = parse(
+      await client.callTool({
+        name: "dsh_execute",
+        arguments: { task: "x", cwd: here, permission: "read-only", timeout_sec: 30, supervise: false },
+      }),
+    );
+    assert.equal(retried.code, "MISSING_API_KEY");
+
+    const retriedSupervised = parse(
+      await client.callTool({
+        name: "dsh_execute",
+        arguments: { task: "x", cwd: here, permission: "read-only", timeout_sec: 30 },
+      }),
+    );
+    assert.equal(retriedSupervised.code, "MISSING_API_KEY");
   } finally {
     await client.close();
     rmSync(root, { recursive: true, force: true });
@@ -258,6 +703,7 @@ test("MCP survives a stripped ComSpec and reaches every mock DSH subprocess path
     DSH_HEADLESS_RUNS: path.join(root, "runs"),
     DSH_HEADLESS_LEDGER: path.join(root, "ledger.jsonl"),
     DSH_HEADLESS_TEST: "1",
+    DSH_LEGACY_TOOLS: "1",
     MOCK_DSH_MODE: "ok",
     MOCK_DSH_DUMP_CONFIG: [
       "- id: agent-default-model",
@@ -377,8 +823,10 @@ test("desktop send stays unregistered without valid opt-in config", { timeout: 6
     const client = await connectMcp(restrictedStdioEnv(config));
     try {
       const tools = await client.listTools();
-      assert.equal(tools.tools.length, 10);
+      assert.equal(tools.tools.length, 8);
       assert.equal(tools.tools.some((tool) => tool.name === "dsh_desktop_send"), false);
+      assert.equal(tools.tools.some((tool) => tool.name === "dsh_run_plan"), false);
+      assert.equal(tools.tools.some((tool) => tool.name === "dsh_scout"), false);
     } finally {
       await client.close();
     }
@@ -649,7 +1097,10 @@ test("desktop execution registers both tools and forwards exact additive bodies"
       }),
     );
   });
-  const client = await connectMcp(desktopEnv(root, mock.url, desktopToken));
+  const client = await connectMcp({
+    ...desktopEnv(root, mock.url, desktopToken),
+    DSH_LEGACY_TOOLS: "1",
+  });
   try {
     const tools = await client.listTools();
     assert.equal(tools.tools.length, 13);

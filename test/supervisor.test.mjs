@@ -1354,6 +1354,474 @@ test("close uses the current invocation and quarantines a verifier that ignores 
   await reopened.close();
 });
 
+test("late cancel retains onRunStart identity across cancellation and reload", async (t) => {
+  const { cwd, jobsDir } = withDirs(t);
+  const launched = deferred();
+  const runId = "run-late-callback";
+  const runDir = path.join(cwd, "runs", runId);
+  let runCalls = 0;
+  const supervisor = createSupervisor({
+    runTask: (options) => {
+      runCalls += 1;
+      options.onRunStart({ runId, runDir });
+      launched.resolve();
+      return new Promise((resolve) => {
+        options.signal.addEventListener(
+          "abort",
+          () =>
+            resolve(
+              runResult(cwd, {
+                ok: false,
+                exitCode: null,
+                reason: "aborted",
+                sessionId: "session-late-callback",
+                runId: undefined,
+                runDir: undefined,
+                cleanupConfirmed: true,
+                reportReceived: false,
+              }),
+            ),
+          { once: true },
+        );
+      });
+    },
+    verify: async () => ({ ok: true, exitCode: 0, summary: "unused" }),
+    jobsDir,
+    cleanupWaitMs: 300,
+  });
+
+  const jobId = await supervisor.start({
+    task: "cancel after launch without events",
+    cwd,
+    permission: "workspace-write",
+    timeoutSec: 60,
+    verification: { command: "npm test" },
+  });
+  await launched.promise;
+  await waitFor(() => supervisor.status(jobId).runIds.includes(runId));
+
+  const active = supervisor.status(jobId);
+  assert.equal(active.lastRunId, runId);
+  assert.equal(active.lastRunDir, runDir);
+  assert.equal(active.checkpoint.runId, runId);
+  assert.equal(active.checkpoint.runDir, runDir);
+  assert.equal(active.checkpoint.lastKnownRunIds.includes(runId), true);
+
+  const cancelled = await supervisor.cancel(jobId);
+  assert.equal(cancelled.state, "cancelled");
+  assert.deepEqual(cancelled.runIds, [runId]);
+  assert.equal(cancelled.lastRunId, runId);
+  assert.equal(cancelled.lastRunDir, runDir);
+  assert.equal(cancelled.checkpoint.runId, runId);
+  assert.equal(cancelled.checkpoint.lastKnownRunIds.includes(runId), true);
+  assert.equal(runCalls, 1);
+
+  await supervisor.close();
+  const reopened = createSupervisor({
+    runTask: async () => runResult(cwd),
+    verify: async () => ({ ok: true, exitCode: 0, summary: "unused" }),
+    jobsDir,
+  });
+  const loaded = reopened.status(jobId);
+  assert.equal(loaded.state, "cancelled");
+  assert.deepEqual(loaded.runIds, [runId]);
+  assert.equal(loaded.lastRunId, runId);
+  assert.equal(loaded.lastRunDir, runDir);
+  assert.equal(loaded.checkpoint.runId, runId);
+  assert.equal(loaded.checkpoint.lastKnownRunIds.includes(runId), true);
+  await reopened.close();
+});
+
+test("cancel without a launch callback and without a runner id fabricates no run", async (t) => {
+  const { cwd, jobsDir } = withDirs(t);
+  const started = deferred();
+  const supervisor = createSupervisor({
+    runTask: (options) => {
+      started.resolve();
+      return new Promise((resolve) => {
+        options.signal.addEventListener(
+          "abort",
+          () =>
+            resolve(
+              runResult(cwd, {
+                ok: false,
+                exitCode: null,
+                reason: "cancelled",
+                runId: undefined,
+                runDir: undefined,
+                cleanupConfirmed: true,
+                reportReceived: false,
+              }),
+            ),
+          { once: true },
+        );
+      });
+    },
+    verify: async () => ({ ok: true, exitCode: 0, summary: "unused" }),
+    jobsDir,
+    cleanupWaitMs: 300,
+  });
+
+  const jobId = await supervisor.start({
+    task: "no identity was ever reported",
+    cwd,
+    permission: "workspace-write",
+    timeoutSec: 60,
+  });
+  await started.promise;
+  const cancelled = await supervisor.cancel(jobId);
+  assert.equal(cancelled.state, "cancelled");
+  assert.deepEqual(cancelled.runIds, []);
+  assert.equal(cancelled.lastRunId, null);
+  assert.equal(cancelled.lastRunDir, null);
+  assert.equal(cancelled.checkpoint.runId, null);
+  assert.deepEqual(cancelled.checkpoint.lastKnownRunIds, []);
+  assert.equal(cancelled.lastRun, null);
+  await supervisor.close();
+});
+
+test("late cancel captures bounded settled-run identity without a callback", async (t) => {
+  const { cwd, jobsDir } = withDirs(t);
+  const started = deferred();
+  const runId = "run-late-settled";
+  const runDir = path.join(cwd, runId);
+  const supervisor = createSupervisor({
+    runTask: (options) => {
+      started.resolve();
+      return new Promise((resolve) => {
+        options.signal.addEventListener(
+          "abort",
+          () =>
+            setTimeout(
+              () =>
+                resolve(
+                  runResult(cwd, {
+                    ok: false,
+                    exitCode: null,
+                    reason: "cancelled",
+                    sessionId: "session-late-settled",
+                    runId,
+                    runDir,
+                    cleanupConfirmed: true,
+                    reportReceived: false,
+                    stderrTail: RAW_TRANSCRIPT,
+                  }),
+                ),
+              15,
+            ),
+          { once: true },
+        );
+      });
+    },
+    verify: async () => ({ ok: true, exitCode: 0, summary: "unused" }),
+    jobsDir,
+    cleanupWaitMs: 500,
+  });
+
+  const jobId = await supervisor.start({
+    task: "settled cancellation without launch callback",
+    cwd,
+    permission: "workspace-write",
+    timeoutSec: 60,
+  });
+  await started.promise;
+  const cancelled = await supervisor.cancel(jobId);
+
+  assert.equal(cancelled.state, "cancelled");
+  assert.deepEqual(cancelled.runIds, [runId]);
+  assert.equal(cancelled.lastRunId, runId);
+  assert.equal(cancelled.lastRunDir, runDir);
+  assert.equal(cancelled.lastRun.runId, runId);
+  assert.equal(cancelled.lastRun.cleanupConfirmed, true);
+  assert.equal(Object.hasOwn(cancelled.lastRun, "text"), false);
+  assert.equal(Object.hasOwn(cancelled.lastRun, "stderrTail"), false);
+  assert.equal(cancelled.checkpoint.runId, runId);
+  assert.equal(cancelled.checkpoint.lastKnownRunIds.includes(runId), true);
+  const document = readJobFiles(jobsDir)[0];
+  assert.equal(JSON.stringify(document).includes(RAW_TRANSCRIPT), false);
+  assert.equal(document.runIds.includes(runId), true);
+  await supervisor.close();
+});
+
+test("verifier cancellation never claims or stores verifier identity as a run", async (t) => {
+  const { cwd, jobsDir } = withDirs(t);
+  const verifyStarted = deferred();
+  const runId = "run-verifier-owner";
+  const runDir = path.join(cwd, runId);
+  const verifierRunId = "verify-run-must-not-claim";
+  let runCalls = 0;
+  let verifyCalls = 0;
+  const supervisor = createSupervisor({
+    runTask: async () => {
+      runCalls += 1;
+      return runResult(cwd, {
+        sessionId: "session-verifier-cancel",
+        runId,
+        runDir,
+      });
+    },
+    verify: (options) => {
+      verifyCalls += 1;
+      verifyStarted.resolve();
+      return new Promise((resolve) => {
+        options.signal.addEventListener(
+          "abort",
+          () =>
+            setTimeout(
+              () =>
+                resolve({
+                  ok: false,
+                  exitCode: 1,
+                  cleanupConfirmed: true,
+                  runId: verifierRunId,
+                  runDir: path.join(cwd, verifierRunId),
+                  summary: "cancelled verification",
+                }),
+              10,
+            ),
+          { once: true },
+        );
+      });
+    },
+    jobsDir,
+    cleanupWaitMs: 400,
+  });
+
+  const jobId = await supervisor.start({
+    task: "cancel during verification",
+    cwd,
+    permission: "workspace-write",
+    timeoutSec: 60,
+    verification: { command: "npm test" },
+  });
+  await verifyStarted.promise;
+  await waitFor(() => supervisor.status(jobId).state === "verifying");
+  const cancelled = await supervisor.cancel(jobId);
+
+  assert.equal(cancelled.state, "cancelled");
+  assert.equal(runCalls, 1);
+  assert.equal(verifyCalls, 1);
+  assert.deepEqual(cancelled.runIds, [runId]);
+  assert.equal(cancelled.lastRunId, runId);
+  assert.equal(cancelled.lastRun.runId, runId);
+  assert.equal(cancelled.checkpoint.runId, runId);
+  assert.equal(JSON.stringify(cancelled).includes(verifierRunId), false);
+  assert.equal(
+    JSON.stringify(readJobFiles(jobsDir)[0]).includes(verifierRunId),
+    false,
+  );
+  await supervisor.close();
+});
+
+test("pauseBeforeVerify waits safely, resumes fixed verification, and never re-pauses on repair", async (t) => {
+  const { cwd, jobsDir } = withDirs(t);
+  let runCalls = 0;
+  let verifyCalls = 0;
+  const runOptions = [];
+  const supervisor = createSupervisor({
+    runTask: async (options) => {
+      runCalls += 1;
+      runOptions.push(options);
+      return runResult(cwd, {
+        sessionId: "session-review",
+        runId: `run-review-${runCalls}`,
+        runDir: path.join(cwd, `run-review-${runCalls}`),
+      });
+    },
+    verify: async () => {
+      verifyCalls += 1;
+      if (verifyCalls === 1) {
+        return { ok: false, exitCode: 1, summary: "first verification failed" };
+      }
+      return { ok: true, exitCode: 0, summary: "reviewed and repaired" };
+    },
+    jobsDir,
+  });
+
+  const jobId = await supervisor.start({
+    task: "review before verification",
+    cwd,
+    permission: "workspace-write",
+    timeoutSec: 60,
+    verification: { command: "npm test" },
+    maxRepairs: 1,
+    pauseBeforeVerify: true,
+    ptc: true,
+  });
+  await waitFor(() => supervisor.status(jobId).state === "waiting");
+
+  const waiting = supervisor.status(jobId);
+  assert.equal(waiting.waiting.reason, "review-requested");
+  assert.equal(waiting.resumable, true);
+  assert.equal(waiting.checkpoint.safe, true);
+  assert.equal(waiting.checkpoint.recoverable, true);
+  assert.equal(waiting.checkpoint.stopReason, "review-requested");
+  assert.equal(waiting.request.pauseBeforeVerify, true);
+  assert.equal(waiting.request.ptc, true);
+  assert.equal(waiting.lastRunId, "run-review-1");
+  assert.equal(waiting.lastRun.runId, "run-review-1");
+  assert.equal(runCalls, 1);
+  assert.equal(verifyCalls, 0);
+  assert.equal(runOptions[0].ptc, true);
+  assert.equal(runOptions[0].sessionId, undefined);
+
+  const resumed = await supervisor.resume(jobId);
+  assert.equal(resumed.resume.accepted, true);
+  assert.equal(resumed.resume.action, "verify");
+  await waitFor(() => supervisor.status(jobId).state === "succeeded");
+
+  const done = supervisor.status(jobId);
+  assert.equal(runCalls, 2, "one repair run, and no auto-replay");
+  assert.equal(verifyCalls, 2, "fixed verification re-ran only for the repair");
+  assert.equal(done.attempts, 2);
+  assert.equal(done.repairs, 1);
+  assert.equal(done.waiting, null);
+  assert.equal(done.request.ptc, true);
+  assert.equal(runOptions[1].ptc, true);
+  assert.equal(runOptions[1].sessionId, "session-review");
+  assert.equal(JSON.stringify(done).includes("review-requested"), false);
+  await supervisor.close();
+});
+
+test("review pause supports explicit continue with a new task without re-pausing", async (t) => {
+  const { cwd, jobsDir } = withDirs(t);
+  let runCalls = 0;
+  let verifyCalls = 0;
+  const sessions = [];
+  const supervisor = createSupervisor({
+    runTask: async (options) => {
+      runCalls += 1;
+      sessions.push(options.sessionId);
+      return runResult(cwd, {
+        sessionId: "session-review-continue",
+        runId: `run-review-continue-${runCalls}`,
+        runDir: path.join(cwd, `run-review-continue-${runCalls}`),
+      });
+    },
+    verify: async () => {
+      verifyCalls += 1;
+      return { ok: true, exitCode: 0, summary: "unused" };
+    },
+    jobsDir,
+  });
+
+  const jobId = await supervisor.start({
+    task: "review then continue",
+    cwd,
+    permission: "workspace-write",
+    timeoutSec: 60,
+    verification: { command: "npm test" },
+    pauseBeforeVerify: true,
+    ptc: true,
+  });
+  await waitFor(() => supervisor.status(jobId).state === "waiting");
+  assert.equal(supervisor.status(jobId).waiting.reason, "review-requested");
+
+  const continued = await supervisor.resume(jobId, {
+    action: "continue",
+    task: "a new task in the same session",
+  });
+  assert.equal(continued.resume.accepted, true);
+  assert.equal(continued.resume.action, "continue");
+  await waitFor(() => supervisor.status(jobId).state === "succeeded");
+
+  const done = supervisor.status(jobId);
+  assert.equal(runCalls, 2);
+  assert.equal(verifyCalls, 1);
+  assert.deepEqual(sessions, [undefined, "session-review-continue"]);
+  assert.equal(done.request.ptc, true);
+  assert.equal(done.checkpoint.stopReason, "verified");
+  assert.equal(supervisor.status(jobId).waiting, null);
+  await supervisor.close();
+});
+
+test("review pause and ptc survive reload and resume fixed verification", async (t) => {
+  const { cwd, jobsDir } = withDirs(t);
+  let runCalls = 0;
+  let verifyCalls = 0;
+  const runTask = async (options) => {
+    runCalls += 1;
+    assert.equal(options.ptc, true);
+    return runResult(cwd, {
+      sessionId: "session-review-reload",
+      runId: "run-review-reload",
+      runDir: path.join(cwd, "run-review-reload"),
+    });
+  };
+  const verify = async () => {
+    verifyCalls += 1;
+    return { ok: true, exitCode: 0, summary: "reloaded verification" };
+  };
+  const first = createSupervisor({ runTask, verify, jobsDir });
+  const jobId = await first.start({
+    task: "reload the review pause",
+    cwd,
+    permission: "workspace-write",
+    timeoutSec: 60,
+    verification: { command: "npm test" },
+    pauseBeforeVerify: true,
+    ptc: true,
+  });
+  await waitFor(() => first.status(jobId).state === "waiting");
+  assert.equal(first.status(jobId).waiting.reason, "review-requested");
+  await first.close();
+
+  const reopened = createSupervisor({ runTask, verify, jobsDir });
+  const loaded = reopened.status(jobId);
+  assert.equal(loaded.request.pauseBeforeVerify, true);
+  assert.equal(loaded.request.ptc, true);
+  assert.equal(loaded.waiting.reason, "review-requested");
+  assert.equal(loaded.resumable, true);
+  assert.equal(loaded.lastRunId, "run-review-reload");
+  assert.equal(loaded.checkpoint.recoverable, true);
+
+  const resumed = await reopened.resume(jobId);
+  assert.equal(resumed.resume.accepted, true);
+  assert.equal(resumed.resume.action, "verify");
+  await waitFor(() => reopened.status(jobId).state === "succeeded");
+  assert.equal(runCalls, 1);
+  assert.equal(verifyCalls, 1);
+  assert.equal(reopened.status(jobId).request.ptc, true);
+  await reopened.close();
+});
+
+test("ptc and pauseBeforeVerify are immutable fingerprint inputs", async (t) => {
+  const { cwd, jobsDir } = withDirs(t);
+  let release;
+  const gate = new Promise((resolve) => {
+    release = resolve;
+  });
+  const supervisor = createSupervisor({
+    runTask: () => gate.then(() => runResult(cwd, { sessionId: "session-fingerprint", runId: "run-fingerprint" })),
+    verify: async () => ({ ok: true, exitCode: 0, summary: "ok" }),
+    jobsDir,
+  });
+  const base = {
+    task: "fingerprint options",
+    cwd,
+    permission: "workspace-write",
+    timeoutSec: 60,
+    verification: { command: "npm test" },
+    pauseBeforeVerify: true,
+    ptc: true,
+  };
+  const jobId = await supervisor.start(base);
+
+  await assert.rejects(
+    supervisor.start({ ...base, ptc: false }),
+    (error) => error.code === "WORKSPACE_BUSY" && error.jobId === jobId,
+  );
+  await assert.rejects(
+    supervisor.start({ ...base, pauseBeforeVerify: false }),
+    (error) => error.code === "WORKSPACE_BUSY" && error.jobId === jobId,
+  );
+
+  release();
+  await waitFor(() => supervisor.status(jobId).state === "waiting");
+  assert.equal(supervisor.status(jobId).waiting.reason, "review-requested");
+  await supervisor.close();
+});
+
 test("invalid repair bounds and untrusted verification shapes are rejected", async (t) => {
   const { cwd, jobsDir } = withDirs(t);
   const supervisor = createSupervisor({
@@ -1382,5 +1850,175 @@ test("invalid repair bounds and untrusted verification shapes are rejected", asy
     }),
     /trusted command descriptor/,
   );
+  await assert.rejects(
+    supervisor.start({
+      task: "invalid pause flag",
+      cwd,
+      permission: "workspace-write",
+      timeoutSec: 30,
+      pauseBeforeVerify: "yes",
+    }),
+    /pauseBeforeVerify must be a boolean/,
+  );
+  await assert.rejects(
+    supervisor.start({
+      task: "invalid ptc flag",
+      cwd,
+      permission: "workspace-write",
+      timeoutSec: 30,
+      ptc: "yes",
+    }),
+    /request\.ptc must be a boolean/,
+  );
   assert.equal(readdirSync(jobsDir).filter((name) => name.endsWith(".json")).length, 0);
+});
+
+test("runTask receives a defensive verification snapshot with ptc pinned across a same-session repair", async (t) => {
+  const { cwd, jobsDir } = withDirs(t);
+  const seen = [];
+  let verifyCalls = 0;
+  const supervisor = createSupervisor({
+    runTask: async (options) => {
+      const attempt = seen.length + 1;
+      seen.push({
+        verification: JSON.parse(JSON.stringify(options.verification)),
+        ptc: options.ptc,
+        sessionId: options.sessionId,
+      });
+      // An adapter must not be able to rewrite the supervisor's trusted descriptor.
+      options.verification.command = "adapter-mutated";
+      options.verification.revision = "adapter-mutated";
+      return runResult(cwd, {
+        sessionId: "session-binding",
+        runId: `run-binding-${attempt}`,
+        runDir: path.join(cwd, `run-binding-${attempt}`),
+      });
+    },
+    verify: async () => {
+      verifyCalls += 1;
+      return verifyCalls === 1
+        ? { ok: false, exitCode: 1, summary: "first verification failed" }
+        : { ok: true, exitCode: 0, summary: "repaired" };
+    },
+    jobsDir,
+  });
+
+  const request = {
+    task: "enforce verification binding",
+    cwd,
+    permission: "workspace-write",
+    timeoutSec: 60,
+    maxRepairs: 1,
+    ptc: true,
+    verification: {
+      command: "node --test",
+      project: "workspace-a",
+      revision: "revision-1",
+    },
+  };
+  const jobId = await supervisor.start(request);
+
+  // A caller-side mutation after start must not change any attempt's snapshot.
+  request.ptc = false;
+  request.verification.command = "mutated-after-start";
+  request.verification.project = "workspace-b";
+  request.verification.revision = "revision-2";
+
+  await waitFor(() => supervisor.status(jobId).state === "succeeded");
+  assert.equal(seen.length, 2);
+  assert.equal(verifyCalls, 2);
+  for (const attempt of seen) {
+    assert.deepEqual(attempt.verification, {
+      command: "node --test",
+      project: "workspace-a",
+      revision: "revision-1",
+    });
+    assert.equal(attempt.ptc, true);
+  }
+  assert.equal(seen[0].sessionId, undefined);
+  assert.equal(seen[1].sessionId, "session-binding");
+
+  const status = supervisor.status(jobId);
+  assert.equal(status.request.ptc, true);
+  assert.deepEqual(status.request.verification, {
+    command: "node --test",
+    project: "workspace-a",
+    revision: "revision-1",
+  });
+  await supervisor.close();
+});
+
+test("lastRun keeps only bounded numeric usage and tool counters", async (t) => {
+  const { cwd, jobsDir } = withDirs(t);
+  const runOptions = [];
+  const supervisor = createSupervisor({
+    runTask: async (options) => {
+      runOptions.push(options);
+      return runResult(cwd, {
+        usage: {
+          inputTokens: 10,
+          outputTokens: 5,
+          cacheReadTokens: -1,
+          cacheWriteTokens: "3",
+          totalTokens: Number.MAX_SAFE_INTEGER,
+          prompt: RAW_TRANSCRIPT,
+          nested: { inputTokens: 999 },
+        },
+        tools: {
+          read: 1,
+          grep: 2,
+          search: -1,
+          write: Number.MAX_SAFE_INTEGER,
+          edit: 4.9,
+          shell: 6,
+          note: RAW_TRANSCRIPT,
+        },
+      });
+    },
+    verify: async () => ({ ok: true, exitCode: 0, summary: "unused" }),
+    jobsDir,
+  });
+
+  const jobId = await supervisor.start({
+    task: "summarize bounded telemetry",
+    cwd,
+    permission: "workspace-write",
+    timeoutSec: 30,
+  });
+  await waitFor(() => supervisor.status(jobId).state === "succeeded");
+
+  assert.equal(runOptions.length, 1);
+  assert.equal(runOptions[0].verification, null);
+  assert.equal(runOptions[0].ptc, false);
+
+  const status = supervisor.status(jobId);
+  assert.deepEqual(status.lastRun.usage, {
+    inputTokens: 10,
+    outputTokens: 5,
+    cacheReadTokens: null,
+    cacheWriteTokens: null,
+    totalTokens: 1_000_000_000,
+  });
+  assert.deepEqual(status.lastRun.tools, {
+    read: 1,
+    grep: 2,
+    search: null,
+    write: 1_000_000,
+    edit: 4,
+  });
+  assert.deepEqual(
+    Object.keys(status.lastRun.usage).sort(),
+    ["cacheReadTokens", "cacheWriteTokens", "inputTokens", "outputTokens", "totalTokens"].sort(),
+  );
+  assert.deepEqual(
+    Object.keys(status.lastRun.tools).sort(),
+    ["edit", "grep", "read", "search", "write"].sort(),
+  );
+  assert.equal(JSON.stringify(status.lastRun).includes(RAW_TRANSCRIPT), false);
+
+  const documents = readJobFiles(jobsDir);
+  assert.equal(documents.length, 1);
+  assert.deepEqual(documents[0].lastRun.usage, status.lastRun.usage);
+  assert.deepEqual(documents[0].lastRun.tools, status.lastRun.tools);
+  await supervisor.close();
 });

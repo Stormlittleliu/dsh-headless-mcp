@@ -108,38 +108,33 @@ npm run integrations:check
 
 | 工具 | 作用 |
 |---|---|
-| `dsh_execute` | 执行一个自包含任务；可续 `session_id` |
-| `dsh_run_plan` | 校验并执行 plan，可选跑验收命令 |
-| `dsh_scout` | 只读侦察，返回有界的 `CONTEXT.md` |
-| `dsh_sessions` | 列出持久化的 headless 会话 |
-| `dsh_transcript` | 把会话/运行渲染成可读 markdown |
-| `dsh_usage` | 查询本地 usage ledger（按 agent/tool/day） |
-| `dsh_auth` | 检查/说明模型 provider 凭据配置，不返回凭据本身 |
-| `dsh_models` | 查看当前 profile 的默认模型和已配置模型列表 |
-| `dsh_runtime` | 查看 DSH 后端或 bootstrap 钉住版本的运行时 |
-| `dsh_doctor` | 检查 dsh、凭据、权限、代理、ledger |
+| `dsh_execute` | 执行一个自包含任务或 plan；`scout: true` 只读侦察；默认受监督。 |
+| `dsh_sessions` | 列出持久化的 headless 会话。 |
+| `dsh_transcript` | 把会话/运行渲染成可读 markdown。 |
+| `dsh_usage` | 查询本地 usage ledger（按 agent/tool/day）。 |
+| `dsh_auth` | 检查/说明模型 provider 凭据配置，不返回凭据本身。 |
+| `dsh_models` | 查看当前 profile 的默认模型和已配置模型列表。 |
+| `dsh_runtime` | 查看 DSH 后端或 bootstrap 钉住版本的运行时。 |
+| `dsh_doctor` | 检查 dsh、凭据、权限、代理、ledger。 |
 
-## 执行预览（可选 opt-in）
+旧的 `dsh_run_plan` / `dsh_scout` 名称默认隐藏；设置
+`DSH_LEGACY_TOOLS=1` 可重新暴露。新客户端请使用 `dsh_execute` 传 plan 或
+`scout: true`。
 
-`dsh-headless-mcp@0.2.5` 还提供可选的 stdio 二进制 `dsh-headless-execution`：
+## 执行指南（本地源码）
 
-```bash
-npm exec --yes --package=dsh-headless-mcp@0.2.5 -- dsh-headless-execution
-```
-
-它读取所有者编写的 `DSH_EXECUTION_CONFIG`，提供监督任务工具
-（`dsh_start` / `dsh_status` / `dsh_cancel` / `dsh_resume`）、`dsh_batch`、
-`dsh_program` 和只返回计划的 `dsh_allocate`；验收命令固定，带有时限，并在确定
-验收失败后最多修复一次，还可选启用 native PTC。默认 server/CLI 和现有工具
-保持不变；默认安装和执行预览都不依赖 DSH 桌面端。可选桌面执行器
-（`dsh_desktop_send` / `dsh_desktop_execute` / `dsh_desktop_result`）仅在配置
-`DSH_DESKTOP_URL` 和有效的 `DSH_DESKTOP_TOKEN` 时注册，并且需要可选的 0.1.1
-桌面 host（0.1.0 仅支持发送）。详见
-[docs/execution-preview.md](docs/execution-preview.md)。
+本地下一版源码（不是已发布的 `dsh-headless-mcp@0.2.5` npm 包）增加可信 owner
+面：`dsh_workspace`、`dsh_task`、`dsh_job`、`dsh_program`，并支持用
+`node bin/dsh-workspace.mjs --config <绝对路径> put <绝对项目JSON>` 热注册项目。
+它由六字段 `DSH_EXECUTION_CONFIG` 启用。配置、固定验收、限制、隔离区，以及
+未配置时的 `dsh_execute` 路径见
+[docs/execution-preview.md](docs/execution-preview.md)。npm 0.2.5 的执行预览是
+另一套旧实现。
 
 ## Plan → execute → verify
 
-`dsh_run_plan` 接受 planner 产出的 JSON：
+`dsh_execute` 接受 planner 产出的同一 plan 结构（旧 `dsh_run_plan` 名称默认隐藏，
+需 `DSH_LEGACY_TOOLS=1`）：
 
 ```json
 {
@@ -153,8 +148,8 @@ npm exec --yes --package=dsh-headless-mcp@0.2.5 -- dsh-headless-execution
 }
 ```
 
-执行器把 plan 当权威并报告偏离；`acceptance` 只作为执行器提示。要独立验收需显式
-传 `verify`：server 在运行成功后执行该命令，不会自行执行 `plan.acceptance`。
+执行器把 plan 当权威并报告偏离；`acceptance` 只作为执行器提示。默认
+`dsh_execute` 不执行独立 verify 命令；旧 `dsh_run_plan` 的 shell `verify` 属于旧路径。
 
 ## Usage ledger
 
@@ -214,8 +209,8 @@ Moonshot/Kimi、Z.AI/GLM、Gemini，以及自定义 OpenAI-compatible / Anthropi
 provider 和 model 由 **active DSH profile** 决定（`DSH_HEADLESS_PROFILE`，默认 `headless`），
 bridge 不硬编码模型。
 
-第一次执行前必须由用户提供对应 provider 的凭据。缺失时
-`dsh_execute` / `dsh_run_plan` / `dsh_scout` 会返回 `needs_api_key: true` 和配置步骤，
+第一次执行前必须由用户提供对应 provider 的凭据。缺失时 `dsh_execute`（或启用
+`DSH_LEGACY_TOOLS=1` 后的旧工具）会返回 `needs_api_key: true` 和配置步骤，
 agent 应调用 `dsh_auth` 并提示用户；服务启动时也会在 stderr 打印明确警告。
 
 常见方式：

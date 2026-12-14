@@ -147,9 +147,7 @@ another ecosystem.
 
 | Tool | What it does |
 |---|---|
-| `dsh_execute` | Run one self-contained task; optional `session_id` to continue. |
-| `dsh_run_plan` | Validate a plan, execute it, optionally run an independent `verify` command. |
-| `dsh_scout` | Read-only reconnaissance; returns a bounded `CONTEXT.md` context pack. |
+| `dsh_execute` | Run exactly one task or plan; `scout: true` gives read-only context. Supervises by default. |
 | `dsh_sessions` | List persisted headless DSH sessions. |
 | `dsh_transcript` | Render a session or run directory as readable markdown. |
 | `dsh_usage` | Query the local usage ledger (by agent, tool, day). |
@@ -158,33 +156,28 @@ another ecosystem.
 | `dsh_runtime` | Report the DSH backend or bootstrap the pinned runtime. |
 | `dsh_doctor` | Check `dsh`, credentials, permissions, proxy, ledger. |
 
+The older `dsh_run_plan` and `dsh_scout` names are hidden by default. Set
+`DSH_LEGACY_TOOLS=1` to expose them; new clients should use `dsh_execute` with a
+plan or `scout: true`.
+
 Tool descriptions include the phrases a planner searches for: *delegate implementation
 to DeepSeek*, *planner needs an executor*, *headless DSH*.
 
-## Execution preview (opt-in)
+## Execution guide (local source)
 
-`dsh-headless-mcp@0.2.5` also ships the opt-in stdio binary
-`dsh-headless-execution`:
-
-```bash
-npm exec --yes --package=dsh-headless-mcp@0.2.5 -- dsh-headless-execution
-```
-
-It takes an owner-written `DSH_EXECUTION_CONFIG` and exposes supervised job tools
-(`dsh_start`, `dsh_status`, `dsh_cancel`, `dsh_resume`), `dsh_batch`,
-`dsh_program`, and plan-only `dsh_allocate`, with fixed verification, bounded
-deadlines, at most one repair after a definite verification failure, and opt-in
-native PTC. The default server/CLI and existing
-tools are unchanged, and neither the default install nor the preview needs the
-DSH desktop. The optional desktop executor (`dsh_desktop_send` /
-`dsh_desktop_execute` / `dsh_desktop_result`) is registered only when
-`DSH_DESKTOP_URL` and a valid `DSH_DESKTOP_TOKEN` are set, and requires the opt-in
-0.1.1 desktop host (0.1.0 is send-only). See
-[docs/execution-preview.md](docs/execution-preview.md).
+The local next source tree — not the published `dsh-headless-mcp@0.2.5` npm
+package — adds a trusted-owner surface: `dsh_workspace`, `dsh_task`, `dsh_job`,
+and `dsh_program`, plus hot project registration with
+`node bin/dsh-workspace.mjs --config <abs> put <abs-project.json>`. It is enabled
+by a six-field `DSH_EXECUTION_CONFIG`. Setup, fixed verification, limits, quarantine,
+and the unconfigured `dsh_execute` path are in
+[docs/execution-preview.md](docs/execution-preview.md). The npm 0.2.5 execution
+preview is separate and older.
 
 ## Plan -> execute -> verify
 
-`dsh_run_plan` takes the same JSON shape a planner produces:
+`dsh_execute` accepts the same plan shape a planner produces (the older
+`dsh_run_plan` name is hidden unless `DSH_LEGACY_TOOLS=1`):
 
 ```json
 {
@@ -199,8 +192,8 @@ DSH desktop. The optional desktop executor (`dsh_desktop_send` /
 ```
 
 The executor treats the plan as authoritative and reports deviations; `acceptance`
-is given to it as guidance. To get an independent check, pass `verify`: the server
-runs that command after a successful run and does not run `plan.acceptance` itself.
+is given to it as guidance. The default `dsh_execute` surface does not run an
+independent verify command. The legacy `dsh_run_plan` shell `verify` is separate.
 
 ## Usage ledger
 
@@ -266,9 +259,10 @@ model are chosen by the **active DSH profile** (`DSH_HEADLESS_PROFILE`, default 
 this bridge does not hardcode a model.
 
 Before the first executor call, the user must provide the key for the provider DSH
-will use. If none is detected, `dsh_execute`, `dsh_run_plan`, and `dsh_scout` return
-`needs_api_key: true` with setup steps, and the agent should call `dsh_auth` and ask
-the user. The MCP server also prints a one-line warning to stderr.
+will use. If none is detected, `dsh_execute` (or a legacy tool when
+`DSH_LEGACY_TOOLS=1`) returns `needs_api_key: true` with setup steps, and the agent
+should call `dsh_auth` and ask the user. The MCP server also prints a one-line
+warning to stderr.
 
 Common conventions:
 

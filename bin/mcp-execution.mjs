@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 import { prepareExecution } from "../src/execution-config.mjs";
 
+const configPath = process.env.DSH_EXECUTION_CONFIG;
+const legacy = process.env.DSH_LEGACY_TOOLS === "1";
 let config;
 try {
   // Prepare and validate the private isolation contract before the server
@@ -14,4 +16,4 @@ try {
 }
 
 const { serveExecution } = await import("../src/mcp-execution.mjs");
-await serveExecution(config);
+await serveExecution(config, { configPath, compact: !legacy });

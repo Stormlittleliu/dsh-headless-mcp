@@ -69,6 +69,18 @@ function emitProgress(callback, payload) {
   }
 }
 
+function emitRunStart(callback, payload) {
+  if (typeof callback !== "function") return;
+  try {
+    // Internal launch identity is intentionally synchronous: the supervisor
+    // must be able to persist the active run before the first event arrives.
+    const pending = callback(payload);
+    if (pending && typeof pending.then === "function") pending.catch(() => {});
+  } catch {
+    // Launch identity is advisory; it must never change the run result.
+  }
+}
+
 /** Spawn `dsh --profile headless` and collect its NDJSON event stream. */
 export async function runHeadless(options) {
   const {
@@ -84,6 +96,7 @@ export async function runHeadless(options) {
     ptc = false,
     signal,
     onEvent,
+    onRunStart,
     drainGraceMs,
     killGraceMs,
   } = options;
@@ -240,6 +253,10 @@ export async function runHeadless(options) {
       stdio: ["pipe", "pipe", "pipe"],
     });
   }
+
+  // A pre-aborted signal returns above without spawning, so this callback is
+  // only emitted for an actual launch. It is independent of onEvent.
+  if (child.pid) emitRunStart(onRunStart, { runId: path.basename(runDir), runDir });
 
   const parseEventLine = (line) => {
     const trimmed = String(line).trim();

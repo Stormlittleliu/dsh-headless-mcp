@@ -42,9 +42,20 @@ const MAX_ERROR_CHARS = 500;
 const MAX_REASON_CHARS = 80;
 const MAX_RUN_ID_CHARS = 128;
 const MAX_PATH_CHARS = 1024;
+const MAX_USAGE_TOKENS = 1_000_000_000;
+const MAX_TOOL_CALLS = 1_000_000;
+const USAGE_FIELDS = [
+  "inputTokens",
+  "outputTokens",
+  "cacheReadTokens",
+  "cacheWriteTokens",
+  "totalTokens",
+];
+const TOOL_COUNTER_FIELDS = ["read", "grep", "search", "write", "edit"];
 
 const QUARANTINED_STATE = "quarantined";
 const CANCELLING_STATE = "cancelling";
+const REVIEW_WAITING_REASON = "review-requested";
 const OWNER_LOCK_FILE = ".supervisor-owner.lock";
 const RECOVERY_LOCK_FILE = ".supervisor-recovery.lock";
 const ABANDONED_STATES = new Set([
@@ -108,8 +119,27 @@ function safePath(value) {
   return nonEmptyString(value) ? boundText(value, MAX_PATH_CHARS) : null;
 }
 
+function safeRunIdentity(value) {
+  if (!isPlainObject(value)) return null;
+  const runId =
+    safeRunId(value.runId) ||
+    (nonEmptyString(value.runDir) ? safeRunId(path.basename(value.runDir)) : null);
+  const runDir = safePath(value.runDir);
+  return runId || runDir ? { runId, runDir } : null;
+}
+
 function cloneJson(value) {
   return value === undefined ? undefined : JSON.parse(JSON.stringify(value));
+}
+
+function boundedCounter(value, max) {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return null;
+  return Math.min(Math.floor(value), max);
+}
+
+function publicCounters(source, fields, max) {
+  if (!isPlainObject(source)) return null;
+  return Object.fromEntries(fields.map((field) => [field, boundedCounter(source[field], max)]));
 }
 
 function noPersist(value) {
@@ -170,12 +200,22 @@ function normalizeRequest(request) {
     throw new RangeError(`request.maxRepairs must not exceed ${MAX_REPAIRS}.`);
   }
 
+  const pauseBeforeVerify =
+    request.pauseBeforeVerify === undefined ? false : request.pauseBeforeVerify;
+  if (typeof pauseBeforeVerify !== "boolean") {
+    throw new TypeError("request.pauseBeforeVerify must be a boolean.");
+  }
+  const ptc = request.ptc === undefined ? false : request.ptc;
+  if (typeof ptc !== "boolean") throw new TypeError("request.ptc must be a boolean.");
+
   return {
     task: request.task,
     cwd: request.cwd,
     permission,
     timeoutSec,
     maxRepairs,
+    pauseBeforeVerify,
+    ptc,
     verification: normalizeVerification(request.verification),
   };
 }
@@ -189,6 +229,8 @@ function requestFingerprint(request) {
         permission: request.permission,
         timeoutSec: request.timeoutSec,
         maxRepairs: request.maxRepairs,
+        pauseBeforeVerify: request.pauseBeforeVerify,
+        ptc: request.ptc,
         verification: request.verification,
       }),
       "utf8",
@@ -212,7 +254,7 @@ function publicRunSummary(run) {
     exitCode: Number.isInteger(run.exitCode) ? run.exitCode : null,
     timedOut: run.timedOut === true,
     reason: typeof run.reason === "string" ? safeReason(run.reason) : null,
-    sessionId: nonEmptyString(run.sessionId) ? run.sessionId : null,
+    sessionId: nonEmptyString(run.sessionId) ? boundText(run.sessionId, MAX_RUN_ID_CHARS) : null,
     runId,
     runDir: safePath(run.runDir),
     wallSeconds: Number.isFinite(run.wallSeconds) ? run.wallSeconds : null,
@@ -220,6 +262,8 @@ function publicRunSummary(run) {
     backend: typeof run.backend === "string" ? boundText(run.backend, 32) : null,
     cleanupConfirmed: typeof run.cleanupConfirmed === "boolean" ? run.cleanupConfirmed : null,
     reportReceived: typeof run.reportReceived === "boolean" ? run.reportReceived : null,
+    usage: publicCounters(run.usage, USAGE_FIELDS, MAX_USAGE_TOKENS),
+    tools: publicCounters(run.tools, TOOL_COUNTER_FIELDS, MAX_TOOL_CALLS),
     timings,
   };
 }
@@ -583,6 +627,12 @@ function settledCleanup(outcome) {
   return cleanupConfirmedBy(value);
 }
 
+function unwrapSettledValue(value) {
+  if (isPlainObject(value) && value.type === "error") return null;
+  if (isPlainObject(value) && value.type === "value") return value.value ?? null;
+  return value;
+}
+
 /** @param {Promise<any>} promise @param {number} ms */
 async function settleWithin(promise, ms) {
   let timer = null;
@@ -606,7 +656,9 @@ async function settleWithin(promise, ms) {
  * @param {{
  *   runTask: (options: {
  *     task: string, cwd: string, permission: string, timeoutSec: number,
- *     sessionId?: string, signal: AbortSignal, onEvent: (event: unknown) => void
+ *     sessionId?: string, ptc: boolean, signal: AbortSignal,
+ *     onEvent: (event: unknown) => void,
+ *     onRunStart: (start: {runId: string|null, runDir: string|null}) => void
  *   }) => Promise<object>,
  *   verify: (options: {
  *     verification: object, cwd: string, timeoutSec: number, signal: AbortSignal
@@ -765,6 +817,9 @@ export function createSupervisor({
         orphan: null,
         budgetTimer: null,
         lastCleanupConfirmed: null,
+        attemptToken: 0,
+        invocationKind: null,
+        invocationToken: null,
         eventCount: 0,
         lastEventType: null,
         lastEventAt: null,
@@ -835,11 +890,20 @@ export function createSupervisor({
     return ms > 0 ? Math.max(1, Math.ceil(ms / 1000)) : 0;
   }
 
+  function currentRunIdentity(job) {
+    return (
+      safeRunIdentity(job.currentRun) ||
+      safeRunIdentity(job.lastRun) ||
+      (job.runIds.length > 0 ? { runId: job.runIds[job.runIds.length - 1], runDir: null } : null)
+    );
+  }
+
   function buildCheckpoint(job, { safe = true, recoverable = false, stopReason = null } = {}) {
+    const identity = currentRunIdentity(job);
     return {
       sessionId: job.sessionId ?? null,
-      runId: job.lastRun?.runId ?? null,
-      runDir: job.lastRun?.runDir ?? null,
+      runId: identity?.runId ?? null,
+      runDir: identity?.runDir ?? null,
       lastKnownRunIds: [...job.runIds],
       attempts: job.attempts,
       repairs: job.repairs,
@@ -902,6 +966,7 @@ export function createSupervisor({
   function snapshot(job, extra = {}) {
     if (!job) return null;
     const rt = ensureRuntime(job.jobId);
+    const identity = currentRunIdentity(job);
     const remaining = remainingMs(job);
     const waiting = WAITING_STATES.has(job.state);
     const resumable =
@@ -936,6 +1001,8 @@ export function createSupervisor({
         permission: job.request.permission,
         timeoutSec: job.request.timeoutSec,
         maxRepairs: job.request.maxRepairs,
+        pauseBeforeVerify: job.request.pauseBeforeVerify === true,
+        ptc: job.request.ptc === true,
         verification: job.request.verification ? cloneJson(job.request.verification) : null,
       },
       attempts: job.attempts,
@@ -943,8 +1010,8 @@ export function createSupervisor({
       maxRepairs: job.request.maxRepairs,
       sessionId: job.sessionId ?? null,
       runIds: [...job.runIds],
-      lastRunId: job.lastRun?.runId ?? null,
-      lastRunDir: job.lastRun?.runDir ?? null,
+      lastRunId: identity?.runId ?? null,
+      lastRunDir: identity?.runDir ?? null,
       lastRun: job.lastRun ? cloneJson(job.lastRun) : null,
       verification: job.verification ? cloneJson(job.verification) : null,
       checkpoint: job.checkpoint
@@ -1003,7 +1070,7 @@ export function createSupervisor({
     });
   }
 
-  async function invokeWithBudget(jobId, fn) {
+  async function invokeWithBudget(jobId, fn, kind = "run", token = null) {
     const job = jobs.get(jobId);
     if (!job || isCancelled(job)) return { kind: "cancelled", cleanupConfirmed: null };
 
@@ -1013,6 +1080,8 @@ export function createSupervisor({
     const initialRemaining = remainingMs(job);
     if (initialRemaining <= 0) return { kind: "budget" };
 
+    rt.invocationKind = kind;
+    rt.invocationToken = token;
     const controller = new AbortController();
     rt.controller = controller;
     let timedOut = false;
@@ -1057,6 +1126,7 @@ export function createSupervisor({
 
       if (raced && raced[BUDGET_GUARD]) {
         const settled = await settleWithin(invocation, cleanupWait);
+        if (kind === "run") await captureSettledRun(jobId, settled.value, token);
         const cleanupConfirmed = settledCleanup(settled);
         rt.lastCleanupConfirmed = cleanupConfirmed;
         if (!settled.settled) {
@@ -1083,6 +1153,7 @@ export function createSupervisor({
           // Abort is best-effort; the persisted cancel request is authoritative.
         }
         const settled = await settleWithin(invocation, cleanupWait);
+        if (kind === "run") await captureSettledRun(jobId, settled.value, token);
         const cleanupConfirmed = settledCleanup(settled);
         rt.lastCleanupConfirmed = cleanupConfirmed;
         if (!settled.settled) {
@@ -1110,6 +1181,7 @@ export function createSupervisor({
       }
       rt.lastCleanupConfirmed = cleanupConfirmedBy(raced.value);
       if (isCancelled(jobs.get(jobId))) {
+        if (kind === "run") await captureSettledRun(jobId, raced.value, token);
         return {
           kind: "cancelled",
           settled: true,
@@ -1124,19 +1196,89 @@ export function createSupervisor({
       if (rt.controller === controller) rt.controller = null;
       rt.cancelWait = null;
       if (rt.invocation === invocation) rt.invocation = null;
+      if (rt.invocationToken === token) {
+        rt.invocationToken = null;
+        rt.invocationKind = null;
+      }
     }
   }
 
-  function applyRun(job, verdict) {
-    const run = verdict._run;
-    const summary = publicRunSummary(run);
+  function addRunId(job, runId) {
+    if (!runId) return;
+    const ids = [...job.runIds.filter((item) => item !== runId), runId];
+    job.runIds = ids.slice(-MAX_TIMED_ENTRIES);
+  }
+
+  function applySettledRun(job, summary) {
     job.lastRun = summary;
+    job.currentRun = null;
+    addRunId(job, summary.runId);
+  }
+
+  function applyRun(job, verdict) {
+    applySettledRun(job, publicRunSummary(verdict._run));
     if (verdict.cleanupConfirmed === true) job.cleanupConfirmed = true;
     if (verdict.cleanupConfirmed === false) job.cleanupConfirmed = false;
     if (verdict.sessionId) job.sessionId = verdict.sessionId;
-    if (verdict.runId) {
-      const ids = [...job.runIds.filter((item) => item !== verdict.runId), verdict.runId];
-      job.runIds = ids.slice(-MAX_TIMED_ENTRIES);
+  }
+
+  function recordRunStart(jobId, start, token) {
+    const identity = safeRunIdentity(start);
+    if (!identity) return false;
+    update(jobId, (job) => {
+      const rt = ensureRuntime(jobId);
+      // Only the active invocation for this exact attempt may claim identity.
+      if (
+        token === null ||
+        rt.attemptToken !== token ||
+        rt.invocationToken !== token ||
+        rt.invocationKind !== "run"
+      ) {
+        return noPersist(false);
+      }
+      if (TERMINAL_STATES.has(job.state) || job.state === QUARANTINED_STATE) {
+        return noPersist(false);
+      }
+      job.currentRun = identity;
+      addRunId(job, identity.runId);
+      job.checkpoint = buildCheckpoint(job, {
+        safe: job.checkpoint?.safe !== false,
+        recoverable: job.checkpoint?.recoverable === true,
+        stopReason: job.checkpoint?.stopReason ?? null,
+      });
+      return true;
+    }).catch(() => {
+      // Identity persistence is advisory; cancellation/finalization retries it
+      // from the settled runner result where one is available.
+    });
+    return true;
+  }
+
+  async function captureSettledRun(jobId, value, token) {
+    value = unwrapSettledValue(value);
+    if (!isPlainObject(value)) return false;
+    const summary = publicRunSummary(value);
+    if (!summary.runId && !summary.runDir) return false;
+    try {
+      const result = await update(jobId, (job) => {
+        const rt = ensureRuntime(jobId);
+        if (token !== null && token !== undefined && rt.attemptToken !== token) {
+          return noPersist(false);
+        }
+        if (TERMINAL_STATES.has(job.state) || job.state === QUARANTINED_STATE) {
+          return noPersist(false);
+        }
+        applySettledRun(job, summary);
+        job.checkpoint = buildCheckpoint(job, {
+          safe: job.checkpoint?.safe !== false,
+          recoverable: job.checkpoint?.recoverable === true,
+          stopReason: job.checkpoint?.stopReason ?? null,
+        });
+        return true;
+      });
+      return result.value === true;
+    } catch {
+      return false;
     }
   }
 
@@ -1322,6 +1464,7 @@ export function createSupervisor({
       job.ok = null;
       job.waiting = null;
       job.error = null;
+      job.currentRun = null;
       if (plan.resetSession) {
         job.sessionId = plan.sessionId ?? null;
       } else if (plan.sessionId) {
@@ -1337,16 +1480,27 @@ export function createSupervisor({
 
     const current = jobs.get(jobId);
     if (!current || isCancelled(current)) return;
-    const outcome = await invokeWithBudget(jobId, (signal) =>
-      runTask({
-        task,
-        cwd: current.request.cwd,
-        permission: current.request.permission,
-        timeoutSec: remainingSeconds(current),
-        sessionId: current.sessionId ?? undefined,
-        signal,
-        onEvent: (event) => recordEvent(jobId, event),
-      }),
+    const attemptToken = ensureRuntime(jobId).attemptToken + 1;
+    ensureRuntime(jobId).attemptToken = attemptToken;
+    const outcome = await invokeWithBudget(
+      jobId,
+      (signal) =>
+        runTask({
+          task,
+          cwd: current.request.cwd,
+          permission: current.request.permission,
+          timeoutSec: remainingSeconds(current),
+          sessionId: current.sessionId ?? undefined,
+          signal,
+          ptc: current.request.ptc === true,
+          verification: current.request.verification
+            ? cloneJson(current.request.verification)
+            : null,
+          onEvent: (event) => recordEvent(jobId, event),
+          onRunStart: (start) => recordRunStart(jobId, start, attemptToken),
+        }),
+      "run",
+      attemptToken,
     );
     if (outcome.kind === "cancelled") {
       await settleCancellationOutcome(jobId, outcome);
@@ -1418,8 +1572,33 @@ export function createSupervisor({
     if (applied.skipped || !assertNotCancelled(jobId)) return;
 
     if (verdict.kind === "success") {
-      if (!jobs.get(jobId).request.verification) {
+      const job = jobs.get(jobId);
+      if (!job.request.verification) {
         await succeed(jobId, "completed");
+        return;
+      }
+      if (job.request.pauseBeforeVerify === true && job.reviewPaused !== true) {
+        const paused = await update(jobId, (current) => {
+          if (isCancelled(current)) return SKIP;
+          if (current.reviewPaused === true) return SKIP;
+          current.reviewPaused = true;
+          current.state = "waiting";
+          current.ok = null;
+          current.waiting = {
+            reason: REVIEW_WAITING_REASON,
+            recoverable: true,
+            since: clock(),
+            detail: "The first run is complete; explicit resume is required before trusted verification.",
+          };
+          current.error = null;
+          current.verification = null;
+          current.checkpoint = buildCheckpoint(current, {
+            safe: true,
+            recoverable: true,
+            stopReason: REVIEW_WAITING_REASON,
+          });
+        });
+        if (paused.skipped || !assertNotCancelled(jobId)) return;
         return;
       }
       await verifyPhase(jobId);
@@ -1549,13 +1728,17 @@ export function createSupervisor({
 
     const current = jobs.get(jobId);
     if (!current || isCancelled(current)) return;
-    const outcome = await invokeWithBudget(jobId, (signal) =>
-      verify({
-        verification: cloneJson(current.request.verification),
-        cwd: current.request.cwd,
-        timeoutSec: remainingSeconds(current),
-        signal,
-      }),
+    ensureRuntime(jobId).attemptToken += 1;
+    const outcome = await invokeWithBudget(
+      jobId,
+      (signal) =>
+        verify({
+          verification: cloneJson(current.request.verification),
+          cwd: current.request.cwd,
+          timeoutSec: remainingSeconds(current),
+          signal,
+        }),
+      "verify",
     );
     if (outcome.kind === "cancelled") {
       await settleCancellationOutcome(jobId, outcome);
@@ -1704,7 +1887,12 @@ export function createSupervisor({
   }
 
   function defaultResumeAction(job) {
-    if (job.waiting?.reason === "verification-uncertain") return "verify";
+    if (
+      job.waiting?.reason === "verification-uncertain" ||
+      job.waiting?.reason === REVIEW_WAITING_REASON
+    ) {
+      return "verify";
+    }
     return "restart";
   }
 
@@ -1828,7 +2016,9 @@ export function createSupervisor({
       repairs: 0,
       sessionId: null,
       runIds: [],
+      currentRun: null,
       lastRun: null,
+      reviewPaused: false,
       verification: null,
       cleanupConfirmed: null,
       quarantine: null,
@@ -1943,9 +2133,15 @@ export function createSupervisor({
     // referenced; if it cannot confirm cleanup we quarantine rather than
     // pretending cancellation completed.
     const pending = rt.invocation;
+    const pendingKind = rt.invocationKind;
+    const pendingToken = rt.invocationToken;
     let cleanupConfirmed;
     if (pending) {
       const settled = await settleWithin(pending, cleanupWait);
+      // Only the runner may claim run identity; never the verifier.
+      if (pendingKind === "run") {
+        await captureSettledRun(jobId, settled.value, pendingToken);
+      }
       cleanupConfirmed = settledCleanup(settled);
     } else {
       cleanupConfirmed = rt.lastCleanupConfirmed;
@@ -2092,6 +2288,8 @@ export function createSupervisor({
             raw.request.maxRepairs <= MAX_REPAIRS
               ? raw.request.maxRepairs
               : 0,
+          pauseBeforeVerify: raw.request.pauseBeforeVerify === true,
+          ptc: raw.request.ptc === true,
           verification: isPlainObject(raw.request.verification)
             ? cloneJson(raw.request.verification)
             : null,
@@ -2104,7 +2302,9 @@ export function createSupervisor({
         runIds: Array.isArray(raw.runIds)
           ? raw.runIds.filter(nonEmptyString).slice(-MAX_TIMED_ENTRIES)
           : [],
+        currentRun: safeRunIdentity(raw.currentRun),
         lastRun: isPlainObject(raw.lastRun) ? cloneJson(raw.lastRun) : null,
+        reviewPaused: raw.reviewPaused === true,
         verification: isPlainObject(raw.verification) ? cloneJson(raw.verification) : null,
         checkpoint: isPlainObject(raw.checkpoint) ? cloneJson(raw.checkpoint) : null,
         waiting: isPlainObject(raw.waiting) ? cloneJson(raw.waiting) : null,
@@ -2188,6 +2388,8 @@ export function createSupervisor({
         pending.push({
           jobId,
           invocation,
+          kind: rt.invocationKind,
+          token: rt.invocationToken,
           settled: settleWithin(invocation, cleanupWait),
         });
       }
@@ -2196,6 +2398,9 @@ export function createSupervisor({
     const cleanupByJob = new Map();
     for (const item of pending) {
       const outcome = await item.settled;
+      if (item.kind === "run") {
+        await captureSettledRun(item.jobId, outcome.value, item.token);
+      }
       const rt = runtime.get(item.jobId);
       // Trust only the exact invocation that was current when close started.
       // A newer invocation or missing current identity means this result is

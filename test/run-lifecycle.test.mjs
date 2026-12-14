@@ -600,7 +600,7 @@ test("runHeadless timeout beats a final that arrived before the deadline", async
   const result = await runHeadless({
     task: "final then hang",
     cwd: here,
-    timeoutSec: 0.4,
+    timeoutSec: 2,
     drainGraceMs: 50,
     killGraceMs: 2000,
   });
@@ -616,7 +616,7 @@ test("runHeadless timeout beats a final that arrived before the deadline", async
   assert.equal(result.cleanupConfirmed, true);
   assert.ok(result.timings.final < result.timings.deadline, "final must precede the deadline");
   assert.ok(result.timings.deadline - result.timings.final > 50, "leave a timing margin before the deadline");
-  assert.ok(elapsed >= 300, `timeout fired too early (${Math.round(elapsed)} ms)`);
+  assert.ok(elapsed >= 1900, `timeout fired too early (${Math.round(elapsed)} ms)`);
   assert.ok(elapsed < 8000, `timeout cleanup took too long (${Math.round(elapsed)} ms)`);
 });
 
@@ -625,7 +625,7 @@ test("runHeadless timeout wins even though a final was scheduled for later", asy
   const result = await runHeadless({
     task: "late final",
     cwd: here,
-    timeoutSec: 0.3,
+    timeoutSec: 2,
     drainGraceMs: 50,
     killGraceMs: 2000,
   });
@@ -669,6 +669,7 @@ test("runHeadless does not launch the CLI for an already-aborted signal", async 
   const cli = createProbeCli(root);
   const controller = new AbortController();
   controller.abort(new Error("already cancelled"));
+  let runStarts = 0;
 
   const result = await runHeadless({
     task: "must not start",
@@ -677,6 +678,9 @@ test("runHeadless does not launch the CLI for an already-aborted signal", async 
     timeoutSec: 5,
     signal: controller.signal,
     dshCli: cli,
+    onRunStart() {
+      runStarts += 1;
+    },
     env: { PROBE_MARKER: marker, PROBE_ARG_LOG: argLog, PROBE_SESSION: "runtime-session" },
   });
 
@@ -686,9 +690,48 @@ test("runHeadless does not launch the CLI for an already-aborted signal", async 
   assert.equal(result.exitCode, null);
   assert.equal(result.sessionId, "requested-session");
   assert.equal(result.sessionObserved, false);
+  assert.equal(runStarts, 0, "a pre-spawn abort must not fabricate a launched run");
   assert.equal(existsSync(marker), false);
   assert.equal(existsSync(argLog), false);
   assert.equal(existsSync(result.logs.stdout), true);
+});
+
+test("runHeadless emits bounded launch identity after an actual launch", async (t) => {
+  setup(t, { MOCK_DSH_MODE: "ok" });
+  const starts = [];
+  let events = 0;
+  const result = await runHeadless({
+    task: "launch identity",
+    cwd: here,
+    permission: "read-only",
+    timeoutSec: 5,
+    onRunStart(start) {
+      starts.push(start);
+    },
+    onEvent() {
+      events += 1;
+    },
+  });
+
+  assert.equal(starts.length, 1);
+  assert.deepEqual(Object.keys(starts[0]).sort(), ["runDir", "runId"]);
+  assert.equal(starts[0].runId, result.runId);
+  assert.equal(starts[0].runDir, result.runDir);
+  assert.equal(path.basename(starts[0].runDir), starts[0].runId);
+  assert.equal(JSON.stringify(starts[0]).includes("launch identity"), false);
+  assert.ok(events > 0, "onEvent remains independent of onRunStart");
+
+  process.env.MOCK_DSH_MODE = "ok";
+  const thrown = await runHeadless({
+    task: "launch callback failure",
+    cwd: here,
+    permission: "read-only",
+    timeoutSec: 5,
+    onRunStart() {
+      throw new Error("callback must not break the run");
+    },
+  });
+  assert.equal(thrown.ok, true);
 });
 
 test("safe onEvent receives sanitized progress only and callback errors are ignored", async (t) => {

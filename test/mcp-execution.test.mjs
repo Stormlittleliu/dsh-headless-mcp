@@ -123,7 +123,12 @@ async function openServer(t, workspace, envExtra = {}) {
     new StdioClientTransport({
       command: process.execPath,
       args: [serverPath],
-      env: fixtureEnv({ DSH_EXECUTION_CONFIG: workspace.configPath, ...envExtra }),
+      env: fixtureEnv({
+        DSH_EXECUTION_CONFIG: workspace.configPath,
+        // These tests exercise the explicit legacy seven-tool surface only.
+        DSH_LEGACY_TOOLS: "1",
+        ...envExtra,
+      }),
       stderr: "ignore",
     }),
   );
