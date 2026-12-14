@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import {
   chmodSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync,
-  rmSync, symlinkSync, writeFileSync,
+  rmdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync,
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -16,28 +16,21 @@ const SOURCE = fileURLToPath(new URL("../src/scoped-edit.mjs", import.meta.url))
 const SOURCE_URL = pathToFileURL(SOURCE).href;
 const TEMP = [];
 
-function makeRoot() {
-  const root = mkdtempSync(path.join(os.tmpdir(), "dsh-scoped-edit-"));
+function makeRoot(){
+  const root=mkdtempSync(path.join(os.tmpdir(),"dsh-scoped-edit-"));
   TEMP.push(root);
   return root;
 }
-function put(root, rel, data = "") {
-  const target = path.join(root, rel);
-  mkdirSync(path.dirname(target), { recursive: true });
-  writeFileSync(target, data, "utf8");
+function put(root,rel,data=""){
+  const target=path.join(root,rel);
+  mkdirSync(path.dirname(target),{recursive:true});
+  writeFileSync(target,data,"utf8");
   return target;
 }
-function response(edits, report = "done") {
-  return JSON.stringify({ edits, report });
-}
-function edit(file, content) {
-  return { path: file, content };
-}
-function throwsCode(fn, code) {
-  assert.throws(fn, (error) => {
-    assert.equal(error.code, code);
-    return true;
-  });
+function response(edits,report="done"){return JSON.stringify({edits,report});}
+function edit(file,content){return {path:file,content};}
+function throwsCode(fn,code){
+  assert.throws(fn,(error)=>{assert.equal(error.code,code);return true;});
 }
 function unlock(dir) {
   let entries;
@@ -46,9 +39,9 @@ function unlock(dir) {
     if (entry.isSymbolicLink()) continue;
     const target = path.join(dir, entry.name);
     if (entry.isDirectory()) unlock(target);
-    else { try { chmodSync(target, 0o666); } catch { /* Best effort. */ } }
+    else { try { chmodSync(target, 0o666); } catch {} }
   }
-  try { chmodSync(dir, 0o777); } catch { /* Best effort. */ }
+  try { chmodSync(dir, 0o777); } catch {}
 }
 function tempNames(root) {
   return readdirSync(root).filter((name) => name.endsWith(".tmp"));
@@ -58,7 +51,7 @@ afterEach(() => {
   while (TEMP.length > 0) {
     const dir = TEMP.pop();
     unlock(dir);
-    try { rmSync(dir, { recursive: true, force: true }); } catch { /* Best effort. */ }
+    try { rmSync(dir, { recursive: true, force: true }); } catch {}
   }
 });
 
@@ -157,6 +150,36 @@ test("a linked working directory is refused", (t) => {
     throw error;
   }
   throwsCode(() => prepareEdit(link, ["a.txt"], "x"), "LINK_FORBIDDEN");
+});
+
+test("a directory under an aliased parent is accepted, but a retargeted alias is refused", (t) => {
+  const base = makeRoot(), realParent = path.join(base, "real-parent");
+  const otherParent = path.join(base, "other-parent");
+  const root = path.join(realParent, "root"), otherRoot = path.join(otherParent, "root");
+  put(root, "a.txt", "a0");
+  put(otherRoot, "a.txt", "b0");
+  const alias = path.join(base, "alias"), aliased = path.join(alias, "root");
+  try { symlinkSync(realParent, alias, WINDOWS ? "junction" : "dir"); }
+  catch (error) {
+    if (["EPERM", "EACCES", "ENOTSUP", "ENOSYS"].includes(error.code)) {
+      t.skip(`link creation unavailable: ${error.code}`);
+      return;
+    }
+    throw error;
+  }
+  const editor = prepareEdit(aliased, ["a.txt"], "through parent alias");
+  assert.match(editor.prompt, /Allowed files \(1\)/);
+  assert.match(editor.prompt, /a0/);
+  assert.deepEqual(editor.apply(response([edit("a.txt", "a1")])), ["a.txt"]);
+  assert.equal(readFileSync(path.join(root, "a.txt"), "utf8"), "a1");
+
+  const stale = prepareEdit(aliased, ["a.txt"], "retargeted alias");
+  if (WINDOWS) rmdirSync(alias); else unlinkSync(alias);
+  symlinkSync(otherParent, alias, WINDOWS ? "junction" : "dir");
+  throwsCode(() => prepareEdit(aliased, ["a.txt"], "queued before retarget", root), "STALE");
+  throwsCode(() => stale.apply(response([edit("a.txt", "a2")])), "STALE");
+  assert.equal(readFileSync(path.join(root, "a.txt"), "utf8"), "a1");
+  assert.equal(readFileSync(path.join(otherRoot, "a.txt"), "utf8"), "b0");
 });
 
 test("invalid UTF-8 snapshots and stale files are refused before writing", () => {

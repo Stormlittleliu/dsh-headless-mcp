@@ -207,7 +207,7 @@ async function beginLocked({
   const executionPermission = editable ? "read-only" : permission;
   let edit = null;
   try {
-    if (editable) edit = prepareEdit(cwd, writeFiles, task);
+    if (editable) edit = prepareEdit(cwd, writeFiles, task, acquired.lease.cwd);
   } catch (error) {
     await leaseAction(acquired.lease, "release");
     throw error;
@@ -303,7 +303,7 @@ export async function runSupervisedTask({
       },
     });
 
-    jobId = await supervisor.start({ task: runnerTask, cwd, permission: executionPermission,
+    jobId = await supervisor.start({ task: runnerTask, cwd: edit ? lease.cwd : cwd, permission: executionPermission,
       timeoutSec: acquired.timeoutSec, ptc: ptc === true });
     finalStatus = await waitForTerminal(supervisor, jobId, signal);
     if (runError && !run) throw runError;
@@ -366,7 +366,7 @@ async function runDirectTask({
   let launched = false, run = null, failure = null;
   try {
     run = await runHeadless({
-      task: runnerTask, cwd, permission: executionPermission, sessionId,
+      task: runnerTask, cwd: edit ? lease.cwd : cwd, permission: executionPermission, sessionId,
       timeoutSec: acquired.timeoutSec, ptc: ptc === true, signal, label,
       onEvent: (event) => lease.observeSession?.(event.sessionId),
       onRunStart: (start) => {

@@ -50,6 +50,23 @@ function exactEntry(directory, name) {
   return false;
 }
 
+function checkLeaf(dir, code) {
+  let stat;
+  try { stat = lstatSync(dir); } catch (error) {
+    fail(code, `Working directory unavailable: ${error.message}`);
+  }
+  if (stat.isSymbolicLink() || !stat.isDirectory()) {
+    fail(code === "STALE" ? "STALE" : "LINK_FORBIDDEN", "The working directory must be a real directory.");
+  }
+}
+
+function canonicalCwd(dir, code) {
+  checkLeaf(dir, code);
+  try { return realpathSync.native(dir); } catch (error) {
+    fail(code, `Working directory unavailable: ${error.message}`);
+  }
+}
+
 function guardRoot(root, code, expectedId) {
   let stat;
   try { stat = lstatSync(root); } catch (error) {
@@ -256,11 +273,14 @@ function rollback(root, published) {
   return { partial, rolledBack };
 }
 
-export function prepareEdit(cwd, writeFiles, task) {
+export function prepareEdit(cwd, writeFiles, task, expectedRoot) {
   if (typeof cwd !== "string" || !cwd.trim()) fail("INVALID_CWD", "cwd must be a directory.");
-  const root = path.resolve(cwd);
+  const original = path.resolve(cwd);
+  const root = canonicalCwd(original, "INVALID_CWD");
+  if (expectedRoot != null && fold(root) !== fold(expectedRoot)) fail("STALE", "Working directory changed.");
   const rootId = guardRoot(root, "INVALID_CWD");
-  if (root.split(/[\\/]+/).some((part) => part.toLowerCase() === ".git")) {
+  if ([original, root].some((value) =>
+    value.split(/[\\/]+/).some((part) => part.toLowerCase() === ".git"))) {
     fail("GIT_FORBIDDEN", "Editing inside .git is not allowed.");
   }
   if (!Array.isArray(writeFiles) || writeFiles.length < 1 || writeFiles.length > MAX_FILES) {
@@ -285,6 +305,9 @@ export function prepareEdit(cwd, writeFiles, task) {
     state = "writing";
     const staged = [], published = [];
     try {
+      if (fold(canonicalCwd(original, "STALE")) !== fold(root)) {
+        fail("STALE", "Working directory changed.");
+      }
       guardRoot(root, "STALE", rootId);
       for (const snapshot of snapshots) fresh(root, snapshot);
       const planned = edits.filter((edit) => !edit.snapshot.exists || edit.content !== edit.snapshot.content)

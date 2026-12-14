@@ -190,7 +190,7 @@ export function createLockManager() {
     w.settled = true;
     remove(w);
     w.resolve({
-      id: r.id,
+      id: r.id, cwd: r.cwd,
       waitedMs: Math.ceil(Math.max(0, performance.now() - w.start)),
       setRunId(id) { r.runId = typeof id === "string" && id ? id : null; },
       observeSession(id) { if (typeof id === "string" && id) r.obs.add(id); },
